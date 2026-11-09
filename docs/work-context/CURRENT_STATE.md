@@ -6,12 +6,25 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
 ## Snapshot
 
-- Atualizado em: 2026-10-19.
-- Frente concluída: cadastro e edição manual de produtos pelo painel da loja,
+- Atualizado em: 2026-11-09.
+- Frente atual concluída: diagnóstico somente leitura de egress e logs do
+  Supabase. Organização restrita por **Egress Exceeded**, API/imagens HTTP 402.
+  Projeto `zalen.shop` / `xtwobxfepsdfjrtducqb`: 5,712 GB egress e 2,064 GB logs
+  no ciclo 18/10–18/11; organização 5,978/5 GB e 2,28/1 GB, respectivamente.
+  Sem mudança de produção, plano, dados ou agendamentos. Relatório:
+  `docs/work-context/SUPABASE_USAGE_AUDIT_2026-11-09.md`.
+- Próxima frente técnica proposta: reduzir consultas/payload do catálogo,
+  cache público e invalidação por loja, memoização de contexto; tratar falhas
+  repetidas do Bling e allowlist do cron diário. Ainda não implementada.
+  Egress no pico de 29/10 foi 98,8% PostgREST; em 07/11 houve 37.633 eventos
+  de gateway e 463 leituras de produtos ativos sem ID/slug/limit explícito.
+- Último incremento funcional concluído (19/10): cadastro e edição manual de
+  produtos pelo painel da loja,
   solicitado para os livros reais da Editora Rochedo. **Produtos → Novo produto**
-  publicado e conferido na sessão real do dono global. Formulário deixado aberto.
-- Código de produção: `37f4aeaeba1815bed0fea941a996fac53c0048d1`, deployment
-  `dpl_CVNPGBZQBrzGcvGMcbGthMVRUQu1`, READY nos aliases oficiais.
+  publicado e conferido na sessão real do dono global naquela data.
+- Último código de produção registrado (19/10):
+  `37f4aeaeba1815bed0fea941a996fac53c0048d1`, deployment
+  `dpl_CVNPGBZQBrzGcvGMcbGthMVRUQu1`, então READY nos aliases oficiais.
   Fonte: branch `refactor/migrate-to-next`, avançada por fast-forward.
   Trabalho/handoff: `codex/platform-store-customization`; ambos enviados.
 - Migration local `20261019184654_manual_catalog_management.sql` aplicada em
@@ -28,25 +41,57 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
   senha, sessão, papel ou integração foi criada/alterada nesta tarefa.
 - Brasil Drones: ativa, 685 produtos e 65 categorias, sem cópia ou alteração
   comercial. LB London continua case futuro e não foi cadastrada.
-- Validações: TypeScript, 481 testes em 83 arquivos, thresholds de cobertura
+- Validações do incremento em 19/10: TypeScript, 481 testes em 83 arquivos, thresholds de cobertura
   dos quatro módulos críticos, build Next.js 16.3.8, SQL em PostgreSQL 17
   descartável, scanner de segredos e diff check aprovados. Cadastro/edição
   exercitados pela UI local, sem credenciais ou dados cloud.
-- Produção: dono abriu painel da Rochedo → Produtos → Novo produto, contexto
+- Conferência de produção em 19/10: dono abriu painel da Rochedo → Produtos → Novo produto, contexto
   correto e default Rascunho. Sem sessão → 307 login, private/no-store. Vitrines
   Rochedo/Brasil e categoria Baterias → 200. Logs error/fatal do deployment
   consultados sem grupos. Não foi feito teste de venda nem criado livro falso.
-- Próximo passo exato: usuário preencher os livros reais pelo formulário
+- Cadastro de livros continua disponível após restabelecer o serviço: preencher
+  os livros reais pelo formulário
   `https://editora-rochedo.zalenshop.com.br/admin/produtos/novo`. Nome, preço e
   estoque obrigatórios; demais campos opcionais. Produtos nascem em rascunho.
   Capa é URL HTTPS; upload de arquivo e entrega automática de e-book não fazem
   parte deste incremento. Contatos, frete e pagamento ainda têm configuração própria.
-- Sem bloqueio técnico conhecido. Nenhuma lista comercial de livros foi
+- Bloqueio atual: franquia de egress da organização excedida. Dashboard indica
+  upgrade ou reinício do ciclo em 18/11 para liberar atendimento; nenhuma
+  alteração de cobrança autorizada/realizada nesta frente. A otimização ainda
+  precisa ser implementada para evitar recorrência. Nenhuma lista de livros foi
   fornecida; o usuário escolheu cadastrar pelo painel. Não inventar catálogo
   com as capas ilustrativas da referência.
 - Contrato: `docs/zalen-shop/MANUAL_CATALOG.md`; case e assets em
   `docs/cases/editora-rochedo.md` e `editora-rochedo-assets.md`.
 - Guia de continuidade: `docs/work-context/IDE_HANDOFF.md`.
+
+## Auditoria de consumo Supabase (09/11/2026)
+
+- Objetivo solicitado: verificar por que `zalen.shop` excede egress e Log
+  Ingestion. Confirmados conta/projeto corretos; a aba ambiente apontava outro
+  projeto. Leitura de dashboard, logs históricos, advisors e agregações SQL.
+- Concluído: diagnóstico documentado no relatório acima. API PostgREST
+  predominante no pico, catálogo inteiro com relações recarregado em home/
+  categoria/modelos; consultas repetidas de loja/domínio e metadata.
+  Em 07/11, gateway somou 144,4 MB de atributos JSON; isso não é reprodução
+  dos bytes faturados. Contagens são requisições, não usuários.
+- Jobs: 503 erros de produto e 503 de estoque Bling no ciclo consultado;
+  predominam `token_refresh_already_attempted` e `bling_inventory_sync_failed`.
+  Cron diário falhou 23 vezes porque a migration de WhatsApp removeu seu path
+  da allowlist. Falhas secundárias não explicam sozinhas os gigabytes.
+- Últimas 24h consultadas já estavam restritas, todos os 1.801 pedidos HTTP
+  retornaram 402. Usada também janela de 07/11 anterior ao bloqueio geral;
+  não atribuir todo o ciclo aos logs posteriores. `pg_stat_statements` é
+  cumulativo desde junho e não mede este ciclo.
+- Próximo passo exato: implementar itens 1–4 do relatório com isolamento por
+  `store_id`, invalidação em mutações/ERP, revisão de cache do Next instalado
+  e testes de volume/isolações. Depois validar/publish conforme escopo
+  autorizado. Nenhum fix, migration, upgrade ou deploy foi feito nesta auditoria.
+- Validação desta frente: conferência cruzada de dashboard/logs/código;
+  somente documentação alterada. Diff check e scanner de segredos aprovados.
+- Limites: sem bytes de resposta por endpoint nos logs; percentuais de serviço
+  registrados são do pico de 29/10. Não há atribuição exata de todo o ciclo
+  nem evidência suficiente para afirmar bots ou invasão como causa.
 
 ## Catálogo manual no painel da loja (19/10/2026)
 
