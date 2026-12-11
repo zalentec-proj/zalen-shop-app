@@ -21,7 +21,7 @@ async function handle(request: Request) {
   });
 
   if (result.changesApplied > 0) {
-    revalidateBlingCatalogPaths();
+    revalidateBlingCatalogPaths(result.changedStoreIds);
   }
 
   return NextResponse.json(result);

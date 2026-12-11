@@ -1,9 +1,7 @@
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import {
-  getProductBySlug,
-  listRelatedProducts,
-} from '@/modules/catalog/product.service';
+import { listRelatedProducts } from '@/modules/catalog/product.service';
+import { getCachedStorefrontProduct } from '@/modules/catalog/storefront-cache';
 import { MarketingDataLayer } from '@/modules/marketing/MarketingDataLayer';
 import { MarketingScripts } from '@/modules/marketing/MarketingScripts';
 import { getMarketingRuntimeConfig } from '@/modules/marketing/marketing.service';
@@ -28,16 +26,13 @@ interface Props {
   params: Promise<{ slug: string }>;
 }
 
-// Store and metadata depend on the request host; never prerender one store globally.
-export const dynamic = 'force-dynamic';
-
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const resolution = await resolveStoreFromHeaders();
   const store = getOptionalStoreFromResolution(resolution);
   if (!store) return {};
 
-  const product = await getProductBySlug(store.id, slug);
+  const product = await getCachedStorefrontProduct(store.id, slug);
   if (!product) return {};
   const origin = await getCurrentOrigin();
   return buildStoreMetadata({
@@ -57,11 +52,11 @@ export default async function ProductPage({ params }: Props) {
 
   if (!store) notFound();
 
-  const product = await getProductBySlug(store.id, slug);
+  const product = await getCachedStorefrontProduct(store.id, slug);
   if (!product) notFound();
 
-  const relatedProducts = await listRelatedProducts(store.id, slug, 3);
-  const [origin, marketingConfig, pjDiscountPolicy, presentation] = await Promise.all([
+  const [relatedProducts, origin, marketingConfig, pjDiscountPolicy, presentation] = await Promise.all([
+    listRelatedProducts(store.id, slug, 3, product.id),
     getCurrentOrigin(),
     getMarketingRuntimeConfig(store),
     getAutomaticPjDiscountPolicy(store.id),

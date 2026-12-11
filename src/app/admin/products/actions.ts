@@ -1,6 +1,7 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
+import { storefrontCatalogTag } from '@/modules/catalog/storefront-cache-tags';
 import { z } from 'zod';
 import { checkStoreRole } from '@/modules/auth/auth.service';
 import type { StoreRole } from '@/modules/auth/auth.types';
@@ -70,6 +71,7 @@ export async function updateProductStatusAction(
     return adminActionError('Não foi possível atualizar a publicação do produto.');
   }
 
+  updateTag(storefrontCatalogTag(store.id));
   revalidatePath('/admin');
   revalidatePath('/admin/produtos');
   return adminActionSuccess('Publicação do produto atualizada.');
@@ -102,6 +104,7 @@ export async function updateProductStockAction(
     return adminActionError('Não foi possível atualizar o estoque do produto.');
   }
 
+  updateTag(storefrontCatalogTag(store.id));
   revalidatePath('/admin');
   revalidatePath('/admin/produtos');
   return adminActionSuccess('Estoque do produto atualizado.');

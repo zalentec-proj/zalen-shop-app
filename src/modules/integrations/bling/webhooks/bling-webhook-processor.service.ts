@@ -390,14 +390,19 @@ export async function processBlingWebhookJobsForConnectedStores(input: {
 } = {}) {
   const storeIds = await listConnectedBlingStoreIdsInRepository();
   const results: BlingWebhookWorkerResult[] = [];
+  const changedStoreIds: string[] = [];
+  let changesApplied = 0;
 
   for (const storeId of storeIds) {
-    results.push(
-      await processBlingWebhookJobs({
-        storeId,
-        limit: input.limitPerStore ?? 20,
-      })
-    );
+    const result = await processBlingWebhookJobs({
+      storeId,
+      limit: input.limitPerStore ?? 20,
+    });
+    results.push(result);
+
+    const storeChanges = countWebhookBlingCatalogChanges(result.summary);
+    if (storeChanges > 0) changedStoreIds.push(storeId);
+    changesApplied += storeChanges;
   }
 
   return {
@@ -405,16 +410,8 @@ export async function processBlingWebhookJobsForConnectedStores(input: {
       ? 'error'
       : 'success',
     storesProcessed: storeIds.length,
-    changesApplied: results.reduce(
-      (total, result) =>
-        total +
-        countWebhookBlingCatalogChanges({
-          productSyncs: result.summary.productSyncs,
-          inventorySyncs: result.summary.inventorySyncs,
-          productsInactivated: result.summary.productsInactivated,
-        }),
-      0
-    ),
+    changesApplied,
+    changedStoreIds,
     results,
   };
 }

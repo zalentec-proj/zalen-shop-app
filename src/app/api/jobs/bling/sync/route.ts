@@ -44,7 +44,9 @@ async function handle(request: Request) {
   });
 
   if (result.changesApplied > 0) {
-    revalidateBlingCatalogPaths();
+    revalidateBlingCatalogPaths(
+      result.results.filter((store) => store.changesApplied > 0).map((store) => store.storeId)
+    );
   }
 
   return NextResponse.json(result);

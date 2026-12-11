@@ -19,7 +19,9 @@ async function handle(request: Request) {
   const result = await runBlingScheduledProductReconciliation();
 
   if (result.changesApplied > 0) {
-    revalidateBlingCatalogPaths();
+    revalidateBlingCatalogPaths(
+      result.results.filter((store) => store.productsInactivated > 0).map((store) => store.storeId)
+    );
   }
 
   return NextResponse.json(result, {
