@@ -13,7 +13,9 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 - O servidor compilado isolou dois domínios com o mesmo slug e manteve a URL canônica de cada loja. No Chromium, produto, carrinho e checkout de convidado funcionaram em viewport móvel. Nenhum pagamento real foi feito.
 - Na amostra simulada, as consultas saíram de 12 para 6 na home e de 11 para 6 no produto entre cache frio e quente. O ganho de CPU faturada precisa ser medido em produção após a liberação.
 - O lockfile ganhou as duas entradas opcionais exigidas pelo npm no Linux. O `npm ci` concluiu com o ajuste.
-- A etapa de produção é promover a revisão e aplicar a migration em `zalen.shop`. Após a liberação, comparar sete dias de CPU por mil requisições e POSTs do cron, com acompanhamento de retries e atraso de entrega.
+- Publicado em produção com autorização explícita em 11/12/2026. O deploy `dpl_6jyhZmkJXgS365UPCGXvq634kvfF` está ativo nos domínios da loja e do app para o commit `f137321`.
+- O Supabase registrou a migration `20261211202000_gate_whatsapp_delivery_cron.sql` como `20261211204042` em `zalen.shop`. O job manteve os cinco minutos e, às 17h45 de Brasília, concluiu com fila vazia e zero despachos.
+- Na produção, home, categoria, dois produtos, carrinho e login responderam HTTP 200. Em um perfil novo do Chrome em largura móvel, a navegação chegou ao checkout de convidado após adicionar um produto ao carrinho. O comparativo de CPU por mil requisições e POSTs do cron requer uma janela maior de uso.
 
 ## Snapshot de 19/10/2026
 
