@@ -4,6 +4,29 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
+## Valores do pedido e conciliação (17/12/2026)
+
+- Objetivo atual: explicar valores diferentes nas capturas do painel e Mercado
+  Pago. Usuário não tem acesso à conta do lojista. Somente diagnóstico; não
+  autorizou mudança financeira, nova cobrança ou baixa manual do pedido.
+- Confirmado no banco: produtos R$ 275,00 + frete R$ 49,90, sem desconto,
+  total R$ 324,90. A captura informa recebido R$ 309,96, diferença R$ 14,94
+  compatível com deduções, mas tipo/percentual de taxa não confirmados.
+  Não afirmar falta de cobrança de frete nem recebido de somente R$ 275,00.
+- Pagamento local: Checkout Pro/produção, raw aprovado/accredited, amount 275,
+  status error `payment_amount_mismatch`; pedido permanece pending. A regra
+  compara transaction_amount diretamente com order.total e explica a pendência.
+- Código Checkout Pro separa frete em shipments.cost; o lookup não preserva
+  os campos de frete/líquido/taxas. Antes de ajustar a regra, consultar o
+  retorno completo autenticado do provedor e manter todas as demais validações.
+- Limites: consulta financeira completa indisponível no ambiente local;
+  sessão Mercado Pago aberta não encontrou essa transação. Não foram
+  alterados estado, saldo, ERP, credenciais, cobranças ou pagamentos.
+- Relatório sem dados pessoais: `docs/work-context/PAYMENT_AMOUNT_AUDIT_2026-12-17.md`.
+- Próximo passo técnico: confirmar campos financeiros no backend autorizado e
+  então propor correção testada. A explicação anterior foi esclarecida: há
+  divergência de conciliação, sem comprovação de frete não cobrado.
+
 ## Acesso restaurado — DNS (17/12/2026)
 
 - Objetivo: verificar o site fora do ar e, após aprovação, restaurar o acesso
