@@ -14,6 +14,7 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ['127.0.0.1', 'brasil-drones.lvh.me'],
   reactStrictMode: true,
   poweredByHeader: false,
+  experimental: { serverActions: { bodySizeLimit: '4mb' } },
   async rewrites() {
     return [
       {

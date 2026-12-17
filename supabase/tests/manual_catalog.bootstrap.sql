@@ -6,6 +6,15 @@ alter table public.products add column external_provider text, add column extern
   add column created_at timestamptz default now(), add column updated_at timestamptz default now(),
   add unique(store_id,slug);
 create table public.memberships(id uuid primary key default gen_random_uuid(),user_id uuid,store_id uuid references public.stores(id),role text);
+create table public.store_integrations(
+  id uuid primary key default gen_random_uuid(),
+  store_id uuid not null references public.stores(id),
+  provider_key text not null,
+  environment text not null,
+  status text not null,
+  unique(store_id,provider_key,environment)
+);
+alter table public.store_integrations enable row level security;
 grant select on public.platform_users,public.store_memberships,public.memberships to service_role;
 grant select on public.platform_users,public.store_memberships to authenticated;
 alter table public.platform_users enable row level security;

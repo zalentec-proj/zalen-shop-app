@@ -4,6 +4,37 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
+## Edição local dos produtos importados da Brasil Drones (17/12/2026)
+
+- Objetivo autorizado: editar o catálogo existente da Brasil Drones pelo
+  admin enquanto o Bling estiver pausado. A pausa de 17:05 BRT permanece
+  confirmada no Supabase `zalen.shop`. Há 685 produtos importados com uma
+  variante cada (532 publicados no diagnóstico anterior).
+- Base `f137321`, branch `codex/editar-produtos-bling`. O editor abre em
+  **Produtos → Editar → Editar cadastro**. Edita nome, descrição, preço normal
+  ou promocional, SKU, estoque, publicação, medidas e galeria. Aceita links
+  HTTPS e envio de fotos em WebP gerado no servidor, na pasta da loja/produto
+  do bucket existente `product-images`.
+- A migration `20261217202350_edit_paused_bling_catalog.sql` adiciona uma
+  RPC exclusiva de `service_role`. Permissões, escopo, status do conector e
+  versão do produto são reavaliados na transação. O produto conserva ID,
+  slug, vínculo externo e categorias. Fotos existentes são referenciadas pelo
+  próprio ID e só são atualizadas quando a galeria é editada. Sem atualização
+  geral no catálogo real. A gravação invalida o cache público da loja.
+- A outra frente de frete e pagamento segue em
+  `codex/fix-shipping-payment-reconciliation` (handoff `c284134`). As migrations
+  e o reprocessamento do pedido daquela frente ficam fora desta liberação.
+- Validação local: 488 testes em 85 arquivos, TypeScript, cobertura e build.
+  Suítes SQL manual e importada em PostgreSQL descartável. No Chromium com
+  perfil fictício de lojista e viewport de 390 px, edição de preço, descrição,
+  dimensões, reordenação e upload passaram com leitura do mesmo ID após salvar.
+- Next.js 16.4.5, Sentry 10.76.0 e Zod 4.6.6 corrigem alertas críticos e altos
+  encontrados na auditoria do baseline. `npm audit --omit=dev --audit-level=high`
+  passou. Permanecem seis alertas moderados nas dependências existentes.
+- Próximo passo: aplicar somente a migration de catálogo em
+  `xtwobxfepsdfjrtducqb`, promover na Vercel a build conferida e validar
+  as rotas de produção sem alterar dados comerciais.
+
 ## Cache da vitrine e cron do WhatsApp (11/12/2026)
 
 - A branch `codex/storefront-cache-whatsapp-cron` contém a implementação validada a partir de `37f4aea`. Esta rodada usou um sandbox com dados fictícios.

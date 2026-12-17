@@ -14,6 +14,7 @@ export type RateLimitScope =
   | 'checkout_create'
   | 'payment_submit'
   | 'payment_status_poll'
+  | 'catalog_photo_upload'
   | 'domain_verify';
 
 type RateLimitPolicy = {
@@ -30,6 +31,7 @@ export const rateLimitPolicies: Record<RateLimitScope, RateLimitPolicy> = {
   checkout_create: { limit: 10, windowSeconds: 10 * 60 },
   payment_submit: { limit: 5, windowSeconds: 10 * 60 },
   payment_status_poll: { limit: 45, windowSeconds: 2 * 60 },
+  catalog_photo_upload: { limit: 45, windowSeconds: 5 * 60 },
   domain_verify: { limit: 6, windowSeconds: 10 * 60 },
 };
 

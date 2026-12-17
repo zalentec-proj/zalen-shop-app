@@ -21,5 +21,7 @@ try {
   await sql("alter table public.categories enable row level security; grant select on public.categories to anon,authenticated; create policy public_can_read_categories on public.categories for select to anon,authenticated using(exists(select 1 from public.stores where id=categories.store_id and status='active')); grant all on all tables in schema public to service_role;");
   await sql(await readFile('supabase/migrations/20261019184654_manual_catalog_management.sql','utf8'));
   await sql(await readFile('supabase/tests/manual_catalog.sql','utf8'), 'supabase_admin');
-  console.log('Manual catalog: atomic create/edit, retries, SKU collision, cross-store/ERP/viewer isolation and private draft checks passed.');
+  await sql(await readFile('supabase/migrations/20261217202350_edit_paused_bling_catalog.sql','utf8'));
+  await sql(await readFile('supabase/tests/paused_bling_catalog.sql','utf8'), 'supabase_admin');
+  console.log('Manual and paused Bling catalogs: transactional edits, photo preservation, SKU, stale writes, roles and store scope checks passed.');
 } finally { await run(['rm','--force',name]).catch(() => {}); }
