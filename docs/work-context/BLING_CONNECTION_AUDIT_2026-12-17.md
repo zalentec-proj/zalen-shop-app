@@ -1,8 +1,24 @@
 # Bling — verificação da conexão Brasil Drones em 17/12/2026
 
-## Resultado
+## Pausa da integração às 17:05 BRT
 
-O cadastro da Zalen informa `connected`, mas a conexão atual não está saudável.
+O lojista informou que deixou de usar o Bling e prefere operar no admin da
+Zalen. A integração de produção da Brasil Drones foi marcada como
+`disconnected`, preservando configuração, credencial criptografada e histórico.
+Catálogo conferido após a pausa: 685 produtos, 532 publicados. Mercado Pago de
+produção conectado e método SuperFrete ativo. Nenhum job Bling pendente ou em
+execução. As rotinas agendadas filtram por integração `connected` com
+credencial e passam a ignorar essa loja. A rota de recebimento de webhooks
+assinados continua disponível e pode registrar eventos até a reconexão.
+
+O painel permite ajustar estoque e publicação dos importados e cadastrar novos
+itens na Zalen. O editor completo ainda exige um produto nativo com uma
+variante. O checkout verifica a disponibilidade, e o lojista ajusta o saldo
+após a venda. A emissão de nota fiscal depende de uma ferramenta externa.
+
+## Resultado do diagnóstico anterior à pausa
+
+O cadastro da Zalen informava `connected`, embora a API recusasse o acesso.
 GET de produto com o acesso armazenado retornou **401**. A renovação OAuth,
 com o client configurado e o refresh token da mesma loja, retornou
 **403 FORBIDDEN**. A resposta do provedor indica **empresa vinculada inativa**.
@@ -39,7 +55,7 @@ O build foi encerrado intencionalmente sem artefato publicável ou alteração
 de aliases. O resultado ERROR desse diagnóstico é esperado e não significa
 uma nova falha do site.
 
-## Próximo passo operacional
+## Se a loja voltar a usar o Bling
 
 1. O responsável pela conta Bling deve conferir a situação da empresa vinculada
    à autorização e regularizá-la. A API não identifica aqui a causa administrativa.
@@ -47,8 +63,8 @@ uma nova falha do site.
    compartilhar tokens ou senhas. Conferir a empresa selecionada na autorização.
 3. Conferir medidas e unidade do SKU 877 no ERP antes de sincronizar novamente:
    a Zalen já foi reparada para 12 × 7 × 16 cm após confirmação do usuário.
-4. Revisar a configuração de envio de pedidos antes de habilitá-la. O serviço
-   pode criar vendas reais no ERP; não fazer nova cobrança para testar.
+4. Revisar a fila de webhooks, as alterações feitas localmente e a configuração
+   de envio de pedidos antes de retomar a sincronização.
 
 ## Documentação oficial
 

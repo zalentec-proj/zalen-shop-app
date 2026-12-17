@@ -4,6 +4,37 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
+## Brasil Drones operando pelo admin com o Bling pausado (17/12/2026)
+
+- O lojista deixou de usar o Bling e quer manter o catálogo pelo admin.
+  Verificado em produção que os **685 produtos da loja vieram do Bling**
+  (532 publicados, 115 rascunhos e 38 ocultos).
+- Às 17:05 BRT, a integração Bling de produção da Brasil Drones passou de
+  `connected` para `disconnected`. O UPDATE exigiu loja ativa, provedor,
+  ambiente, estado anterior, versão da linha e ausência de jobs pendentes
+  ou em execução. Alterou uma linha e conservou configuração e credencial
+  criptografada para eventual reconexão. A loja e o catálogo foram preservados.
+- Leitura após a alteração confirmou status `disconnected`, envio de pedidos
+  desativado e zero jobs Bling pendentes ou em execução. A loja deixou de ser
+  selecionada para sincronização automática e para a fila de webhooks no
+  processamento agendado. O recebimento de webhooks assinados no endpoint
+  permanece disponível; revisar a fila caso a loja volte a usar o Bling.
+- **Produtos → Editar** já altera estoque da primeira variante e publicação
+  dos importados. **Produtos → Novo produto** cadastra itens nativos com nome,
+  descrição, preço, SKU, estoque, imagem, categoria e medidas. O editor completo
+  continua restrito a produto nativo de uma variante, inclusive no banco.
+- **Pedidos** registra separação e rastreio após confirmação. O checkout
+  valida a quantidade e o lojista controla o saldo após a venda. O painel
+  não emite NF-e. Mercado Pago confirmado conectado e método SuperFrete ativo.
+- Verificação: contagem pós-pausa preservada (685 produtos, 532 publicados),
+  vitrine HTTP 200 e painel anônimo redirecionando ao login. 44 testes locais
+  de cadastro, saldo no checkout, envio ERP e detalhes do pedido passaram.
+- Próximo passo do modo manual, se for necessário editar o cadastro completo
+  dos importados: habilitar edição sob controle local preservando IDs, SKUs,
+  URLs e variantes. A publicação e conciliação auditadas abaixo permanecem
+  em sua frente própria. Ver `BLING_CONNECTION_AUDIT_2026-12-17.md` e
+  `docs/zalen-shop/MANUAL_CATALOG.md`.
+
 ## Correções de frete e pagamento — prontas para liberação (17/12/2026)
 
 - Objetivo autorizado: corrigir a auditoria de frete/pagamento e comparar com
@@ -18,12 +49,11 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
   Após o reparo salvo, mesma cotação retornou 200 em 2347 ms: PAC 23.93,
   SEDEX 46.85, Jadlog 21.85. Só cálculo, sem etiqueta. Resposta original das
   08:52 não foi salva; não afirmar que esses eram os preços históricos.
-- **Bling não saudável**: status cadastrado connected; GET 401, refresh OAuth
+- **Bling não saudável no momento do diagnóstico**: GET 401, refresh OAuth
   403 FORBIDDEN com indicação de empresa inativa. Sem credenciais alteradas.
   A causa administrativa da inatividade e a unidade original não foram
   consultadas. `orderSend.enabled` ausente = false: vendas automáticas ao ERP
-  desabilitadas. Não ativadas nesta tarefa. Após regularização, validar acesso,
-  conferir dimensões/unidade no ERP e só então avaliar envio de pedidos.
+  desabilitadas. A integração foi pausada depois, conforme seção acima.
 - Antes do reparo eram 13 de 532 variantes físicas ativas >500 cm; restam 12
   para conferir, sem divisão em lote. Sync futura pode sobrescrever o SKU 877
   se a fonte ainda estiver errada. Sem alterar unidades no ERP indisponível.
@@ -62,8 +92,8 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
   versionada em `codex/fix-shipping-payment-reconciliation`. Liberar ambas migrations e código juntos após revisão da publicação;
   consultar o estado atual do pagamento antes de reprocessar. Reprocessamento
   pode acionar e-mail/marketing/WhatsApp e envio ERP se habilitado: informar
-  o efeito concreto e evitar repetir envio/aviso. Regularização Bling depende
-  do responsável pela empresa; não pedir conta bancária do lojista.
+  o efeito concreto e evitar repetir envio/aviso. O cliente optou por operar
+  sem Bling por enquanto.
 
 ## Auditoria financeira concluída pela integração (17/12/2026)
 
