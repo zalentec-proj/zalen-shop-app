@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { isPaymentEvidenceConflict } from './payment-review';
 import { createOptionalAdminClient } from '@/lib/supabase/server';
 import type {
   PaymentProvider,
@@ -180,6 +181,7 @@ export async function upsertPaymentTransaction(
   });
 
   if (error) {
+    if (error.code === 'P0001' && isPaymentEvidenceConflict(error.message)) throw new Error(error.message);
     throw new Error('Unable to save payment transaction.');
   }
 }
@@ -187,9 +189,11 @@ export async function upsertPaymentTransaction(
 export async function listPaymentTransactionsByOrderIds(input: {
   storeId: string;
   orderIds: string[];
+  requirePersistence?: boolean;
 }): Promise<PaymentTransaction[]> {
   const supabase = createOptionalAdminClient();
 
+  if (!supabase && input.requirePersistence) throw new Error('payment_transaction_lookup_failed');
   if (!supabase || input.orderIds.length === 0) {
     return [];
   }
@@ -202,6 +206,7 @@ export async function listPaymentTransactionsByOrderIds(input: {
     .order('updated_at', { ascending: false });
 
   if (error || !data) {
+    if (input.requirePersistence) throw new Error('payment_transaction_lookup_failed');
     return [];
   }
 
@@ -209,12 +214,14 @@ export async function listPaymentTransactionsByOrderIds(input: {
 }
 
 export async function getLatestPaymentTransactionByOrderId(input: {
+  requirePersistence?: boolean;
   storeId: string;
   orderId: string;
 }): Promise<PaymentTransaction | null> {
   const transactions = await listPaymentTransactionsByOrderIds({
     storeId: input.storeId,
     orderIds: [input.orderId],
+    requirePersistence: input.requirePersistence,
   });
 
   return transactions[0] ?? null;

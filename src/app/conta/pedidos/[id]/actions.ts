@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { createOptionalClient } from '@/lib/supabase/server';
 import { getCustomerOrderForUser } from '@/modules/customer-account/customer-account.service';
+import { isPaymentAwaitingReconciliation, isPaymentBlockedForRetry } from '@/modules/payments/payment-review';
 import {
   MercadoPagoPreferenceError,
   createCheckoutPreference,
@@ -56,13 +57,19 @@ export async function retryCustomerOrderPaymentAction(formData: FormData) {
   if (!order) {
     redirect('/conta/pedidos?payment=not_found');
   }
+  if (order.status === 'cancelled' || order.paymentStatus === 'refunded') {
+    redirectToOrder(order.id, 'unavailable');
+  }
 
   const isPaid =
     order.paymentStatus === 'paid' || order.payment?.status === 'approved';
-  const isUnavailable =
-    order.status === 'cancelled' ||
-    order.paymentStatus === 'refunded' ||
-    order.payment?.status === 'refunded';
+  if (order.paymentStatus !== 'paid' && isPaymentAwaitingReconciliation(order.payment)) {
+    redirectToOrder(order.id, 'review');
+  }
+  if (!isPaymentAwaitingReconciliation(order.payment) && isPaymentBlockedForRetry(order.payment)) {
+    redirectToOrder(order.id, 'unavailable');
+  }
+  const isUnavailable = order.payment?.status === 'refunded';
 
   if (isPaid) {
     redirectToOrder(order.id, 'already_paid');

@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { isPaymentAwaitingReconciliation } from '@/modules/payments/payment-review';
+import { getLatestPaymentTransactionByOrderId } from '@/modules/payments/payment-transaction.repository';
 import { CheckCircle2, Clock3, PackageCheck, ShieldCheck } from 'lucide-react';
 import Footer from '@/components/layout/Footer';
 import { getGuestCheckoutOrderAccess } from '@/modules/payments/guest-checkout-access.service';
@@ -100,6 +102,8 @@ export default async function GuestOrderPage({ params }: PageProps) {
 
   const { order } = access;
   const isPaid = order.paymentStatus === 'paid';
+  const payment = await getLatestPaymentTransactionByOrderId({ storeId: store.id, orderId: order.id });
+  const isPaymentInReview = !isPaid && isPaymentAwaitingReconciliation(payment);
   const accountPath = `/conta/cadastro?next=${encodeURIComponent(
     `/conta/pedidos/${order.id}`
   )}`;
@@ -137,7 +141,7 @@ export default async function GuestOrderPage({ params }: PageProps) {
                     : 'border-yellow-300/30 bg-yellow-300/10 text-yellow-200'
                 }`}
               >
-                {paymentStatusLabels[order.paymentStatus] ?? 'Pagamento pendente'}
+                {isPaymentInReview ? 'Pagamento em verificação — não faça um novo pagamento' : paymentStatusLabels[order.paymentStatus] ?? 'Pagamento pendente'}
               </span>
             </div>
           </div>

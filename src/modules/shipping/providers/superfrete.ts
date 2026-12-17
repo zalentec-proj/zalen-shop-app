@@ -5,7 +5,10 @@ import {
   getSuperFreteQuoteConfig,
   SUPERFRETE_PROVIDER_KEY,
 } from '@/modules/integrations/superfrete/superfrete.config';
-import { quoteSuperFreteShipping } from '@/modules/integrations/superfrete/superfrete.client';
+import {
+  quoteSuperFreteShipping,
+  SuperFreteQuoteError,
+} from '@/modules/integrations/superfrete/superfrete.client';
 import type {
   SuperFreteQuotePackage,
   SuperFreteQuoteResponseItem,
@@ -17,6 +20,8 @@ import type {
   ShippingRate,
 } from '../shipment.types';
 
+const MAX_QUOTE_PRICE = 9_999_999_999.99; // shipping_quotes.price numeric(12,2)
+
 function onlyDigits(value: string) {
   return value.replace(/\D/g, '');
 }
@@ -26,8 +31,20 @@ function toNumber(value: number | string | undefined) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function roundCurrency(value: number) {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+function parseQuotePrice(value: unknown) {
+  if (typeof value === 'string' && !/^\d+(?:\.\d{1,2}0*)?$/.test(value.trim())) {
+    return undefined;
+  }
+  const price = typeof value === 'string' ? Number(value) : value;
+
+  if (
+    typeof price !== 'number' || !Number.isFinite(price) ||
+    price < 0 || price > MAX_QUOTE_PRICE ||
+    Math.round(price * 100) / 100 !== price
+  ) {
+    return undefined;
+  }
+  return price;
 }
 
 function getDeliveryLabel(input: {
@@ -68,11 +85,11 @@ function sanitizePackage(packages: SuperFreteQuotePackage[] | undefined) {
   };
 }
 
-function sanitizeQuote(item: SuperFreteQuoteResponseItem) {
+function sanitizeQuote(item: SuperFreteQuoteResponseItem, price: number) {
   return {
     id: item.id,
     name: item.name,
-    price: toNumber(item.price),
+    price,
     discount: toNumber(item.discount),
     currency: item.currency,
     deliveryTime: item.delivery_time,
@@ -93,6 +110,10 @@ function isPhysicalDataError(item: SuperFreteQuoteResponseItem) {
   const error = String(item.error ?? '').toLocaleLowerCase('pt-BR');
 
   return /dimens|altura|largura|comprimento|peso|medida|limite/.test(error);
+}
+
+function hasServiceError(item: SuperFreteQuoteResponseItem) {
+  return item.has_error === true || Boolean(item.error);
 }
 
 async function resolveProducts(input: ShippingQuoteInput) {
@@ -124,14 +145,20 @@ async function resolveProducts(input: ShippingQuoteInput) {
         weight: variant.weight ?? 0,
       };
 
-      if (
-        physicalData.quantity <= 0 ||
-        physicalData.height <= 0 ||
-        physicalData.width <= 0 ||
-        physicalData.length <= 0 ||
-        physicalData.weight <= 0
-      ) {
+      const measurements = [
+        physicalData.height, physicalData.width, physicalData.length, physicalData.weight,
+      ];
+
+      if (measurements.some((value) => value === 0)) {
         throw new Error('shipping_product_dimensions_missing');
+      }
+
+      if (
+        !Number.isSafeInteger(physicalData.quantity) ||
+        physicalData.quantity <= 0 ||
+        measurements.some((value) => !Number.isFinite(value) || value < 0)
+      ) {
+        throw new Error('shipping_product_dimensions_invalid');
       }
 
       return physicalData;
@@ -202,14 +229,18 @@ export async function calculateSuperFreteRates(input: {
     products,
   });
 
-  const rates = response
-    .filter((item) => !item.has_error)
+  const availableServices = response.filter((item) => !hasServiceError(item));
+  const rates = availableServices
     .map((item): ShippingRate | null => {
-      const price = toNumber(item.price);
-      const serviceCode = String(item.id ?? '').trim();
-      const serviceName = item.name?.trim();
+      const price = parseQuotePrice(item.price);
+      const serviceCode = typeof item.id === 'number' || typeof item.id === 'string'
+        ? String(item.id).trim()
+        : '';
+      const serviceName = typeof item.name === 'string' ? item.name.trim() : '';
+      const supportedCurrency =
+        item.currency === undefined || item.currency === 'R$' || item.currency === 'BRL';
 
-      if (!serviceCode || !serviceName || price < 0) {
+      if (!serviceCode || !serviceName || price === undefined || !supportedCurrency) {
         return null;
       }
 
@@ -220,7 +251,7 @@ export async function calculateSuperFreteRates(input: {
         max: deliveryMaxDays,
         fallback: item.delivery_time,
       });
-      const sanitized = sanitizeQuote(item);
+      const sanitized = sanitizeQuote(item, price);
 
       return {
         methodId: method.id,
@@ -232,7 +263,7 @@ export async function calculateSuperFreteRates(input: {
         description: item.company?.name
           ? `${item.company.name} - cotacao SuperFrete`
           : 'Cotacao SuperFrete',
-        price: roundCurrency(price),
+        price,
         deliveryMinDays,
         deliveryMaxDays,
         deliveryTimeLabel,
@@ -248,10 +279,12 @@ export async function calculateSuperFreteRates(input: {
     .filter((rate): rate is ShippingRate => Boolean(rate));
 
   if (rates.length === 0) {
-    if (response.some((item) => item.has_error && isPhysicalDataError(item))) {
-      throw new Error('shipping_product_out_of_limits');
+    if (response.some((item) => hasServiceError(item) && isPhysicalDataError(item))) {
+      throw new SuperFreteQuoteError('shipping_product_out_of_limits');
     }
-    throw new Error('superfrete_no_services');
+    throw new SuperFreteQuoteError(availableServices.length
+      ? 'superfrete_quote_invalid_response'
+      : 'superfrete_no_services');
   }
 
   return rates;

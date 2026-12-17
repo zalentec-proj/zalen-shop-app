@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   upsertPaymentTransaction: vi.fn(),
+  latestTransaction: vi.fn(),
   env: {
     MERCADO_PAGO_ACCESS_TOKEN: 'APP_USR-test-token',
     MERCADO_PAGO_PUBLIC_KEY: 'APP_USR-test-public-key',
@@ -15,6 +16,7 @@ vi.mock('@/lib/env/server', () => ({
 
 vi.mock('@/modules/payments/payment-transaction.repository', () => ({
   upsertPaymentTransaction: mocks.upsertPaymentTransaction,
+  getLatestPaymentTransactionByOrderId: mocks.latestTransaction,
 }));
 
 vi.mock('@/modules/integrations/core/credential-vault', () => ({
@@ -38,7 +40,7 @@ vi.mock('./mercado-pago.repository', () => ({
   saveMercadoPagoRefreshedCredentialsInRepository: vi.fn(),
 }));
 
-import { createMercadoPagoBrickPayment } from './mercado-pago.connector';
+import { createCheckoutPreference, createMercadoPagoBrickPayment } from './mercado-pago.connector';
 
 const order = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -76,6 +78,7 @@ const order = {
 describe('Mercado Pago Payment Brick payload', () => {
   beforeEach(() => {
     mocks.upsertPaymentTransaction.mockReset();
+    mocks.latestTransaction.mockReset().mockResolvedValue(null);
     mocks.defaultEnvironment = 'test';
     vi.stubGlobal(
       'fetch',
@@ -96,6 +99,36 @@ describe('Mercado Pago Payment Brick payload', () => {
       )
     );
   });
+
+  it.each([
+    { status: 'error', rawStatus: 'approved' },
+    { status: 'approved', rawStatus: undefined },
+  ])('blocks new payment and preference when the existing transaction is $status/$rawStatus', async (existing) => {
+    mocks.latestTransaction.mockResolvedValue(existing);
+    const input = { order, baseUrl: 'https://loja.example' };
+    await expect(createCheckoutPreference(input)).rejects.toThrow('payment_already_approved_review_required');
+    await expect(createMercadoPagoBrickPayment({
+      ...input, idempotencyKey: 'test', formData: { payment_method_id: 'pix' },
+    })).rejects.toThrow('payment_already_approved_review_required');
+    expect(mocks.latestTransaction).toHaveBeenCalledWith({
+      storeId: '00000000-0000-0000-0000-000000000001',
+      orderId: '11111111-1111-4111-8111-111111111111', requirePersistence: true,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.upsertPaymentTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([{ paymentStatus: 'paid' }, { paymentStatus: 'refunded' }, { status: 'cancelled' }])(
+    'blocks payment creation for a terminal order %j', async (state) => {
+      const input = { order: { ...(order as object), ...state } as never, baseUrl: 'https://loja.example' };
+      await expect(createCheckoutPreference(input)).rejects.toThrow('payment_already_approved_review_required');
+      await expect(createMercadoPagoBrickPayment({
+        ...input, idempotencyKey: 'test', formData: { payment_method_id: 'pix' },
+      })).rejects.toThrow('payment_already_approved_review_required');
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mocks.upsertPaymentTransaction).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not send card fields when the customer selects Pix', async () => {
     await createMercadoPagoBrickPayment({

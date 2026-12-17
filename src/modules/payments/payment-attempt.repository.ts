@@ -174,8 +174,8 @@ export async function updatePaymentAttempt(input: {
     payload.instructions_json = input.instructions;
   }
 
-  if (input.lastError !== undefined) {
-    payload.last_error = input.lastError;
+  if (input.lastError !== undefined || input.status === 'approved') {
+    payload.last_error = input.lastError ?? null;
   }
 
   const { error } = await supabase

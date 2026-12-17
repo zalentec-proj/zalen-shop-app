@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { getServerEnv } from '@/lib/env/server';
+import { isPaymentAwaitingReconciliation, isPaymentBlockedForRetry } from '@/modules/payments/payment-review';
 import { createClient } from '@/lib/supabase/server';
 import { createOrder } from '@/modules/orders/order.service';
 import { getOrderByIdFromRepository } from '@/modules/orders/order.repository';
@@ -283,6 +284,8 @@ export type CheckoutCartActionResult =
       ok: false;
       error: string;
       recovery?: CheckoutRecoveryAction;
+      reviewRequired?: boolean;
+      redirectPath?: string;
     };
 
 type MercadoPagoBrickActionStatus =
@@ -308,6 +311,8 @@ export type MercadoPagoBrickPaymentActionResult =
   | {
       ok: false;
       error: string;
+      reviewRequired?: boolean;
+      redirectPath?: string;
       status?: Extract<
         MercadoPagoBrickActionStatus,
         'rejected' | 'cancelled' | 'error'
@@ -520,6 +525,20 @@ function getSafeCheckoutError(error: unknown) {
         'Não foi possível calcular o frete porque uma variação do carrinho não foi encontrada.',
       shipping_product_dimensions_missing:
         'Não foi possível calcular o frete porque um ou mais produtos estão sem peso ou dimensões cadastradas.',
+      shipping_product_out_of_limits:
+        'Um produto está com medidas incompatíveis com o envio. Entre em contato com a loja para conferir o cadastro.',
+      shipping_product_dimensions_invalid:
+        'Um produto está com peso ou medidas inválidos. Entre em contato com a loja para conferir o cadastro.',
+      superfrete_quote_validation_failed:
+        'Os dados de envio precisam ser conferidos pela loja antes de calcular o frete.',
+      superfrete_quote_unauthorized:
+        'A loja precisa verificar a conexão de frete. Tente mais tarde ou entre em contato com a loja.',
+      superfrete_config_invalid:
+        'A loja precisa verificar a configuração de frete antes de concluir a compra.',
+      superfrete_quote_network_failed:
+        'Não foi possível consultar o frete agora. Tente novamente em instantes.',
+      payment_already_approved_review_required:
+        'Este pedido já recebeu aprovação do pagamento e está em verificação. Não faça um novo pagamento.',
       superfrete_token_missing:
         'SuperFrete ainda não está configurada para calcular o frete real.',
       superfrete_quote_failed:
@@ -806,12 +825,13 @@ async function getTrustedPricingCustomerType(
 }
 
 function canReusePaymentOrder(order: OrderListItem) {
-  return order.paymentStatus !== 'paid' && order.status !== 'cancelled';
+  return order.paymentStatus !== 'paid' && order.paymentStatus !== 'refunded' && order.status !== 'cancelled';
 }
 
 async function buildMercadoPagoStartResult(input: {
   storeId: string;
   order: OrderListItem;
+  accessKind: 'authenticated' | 'guest';
   orderNumber: string;
   preferenceId?: string;
   checkoutUrl?: string;
@@ -819,6 +839,21 @@ async function buildMercadoPagoStartResult(input: {
   publicKey?: string;
   environment?: MercadoPagoEnvironment;
 }): Promise<CheckoutCartActionResult> {
+  const transaction = await getLatestPaymentTransactionByOrderId({
+    storeId: input.storeId,
+    orderId: input.order.id,
+    requirePersistence: true,
+  });
+  if (isPaymentBlockedForRetry(transaction)) {
+    return {
+      ok: false,
+      error: isPaymentAwaitingReconciliation(transaction)
+        ? 'Este pedido já recebeu aprovação do pagamento e está em verificação. Não faça um novo pagamento.'
+        : 'Este pedido tem um pagamento estornado ou em disputa e não permite novo pagamento.',
+      reviewRequired: true,
+      redirectPath: getPaymentRedirectPath(input.order.id, 'review', input.accessKind),
+    };
+  }
   let environment = input.environment;
   let publicKey = input.publicKey;
 
@@ -1578,9 +1613,10 @@ export async function checkoutCartAction(
           });
         }
 
-        return buildMercadoPagoStartResult({
+        return await buildMercadoPagoStartResult({
           storeId: store.id,
           order: reusableOrder,
+          accessKind: checkoutIdentity.kind,
           orderNumber: reusableAttempt.orderNumber ?? reusableOrder.orderNumber,
           preferenceId: reusableAttempt.providerReference,
           checkoutUrl: reusableAttempt.checkoutUrl,
@@ -1609,9 +1645,10 @@ export async function checkoutCartAction(
           });
         }
 
-        return buildMercadoPagoStartResult({
+        return await buildMercadoPagoStartResult({
           storeId: store.id,
           order: existingOrder,
+          accessKind: checkoutIdentity.kind,
           orderNumber:
             reservation.attempt.orderNumber ?? existingOrder.orderNumber,
           preferenceId: reservation.attempt.providerReference,
@@ -1699,9 +1736,10 @@ export async function checkoutCartAction(
       eventKey: 'order_received',
     }).catch(() => undefined);
 
-    return buildMercadoPagoStartResult({
+    return await buildMercadoPagoStartResult({
       storeId: store.id,
       order,
+      accessKind: checkoutIdentity.kind,
       orderNumber: order.orderNumber,
       preferenceId: payment.preferenceId,
       checkoutUrl: payment.checkoutUrl,
@@ -1752,6 +1790,7 @@ export async function processMercadoPagoBrickPaymentAction(
   }
 
   let paymentAttempt: { id: string; storeId: string } | undefined;
+  let reviewRedirectPath: string | undefined;
 
   try {
     const store = await resolveCurrentStoreFromHeaders();
@@ -1774,6 +1813,7 @@ export async function processMercadoPagoBrickPaymentAction(
       subject: `${access.subject}:${parsed.data.orderId}`,
     });
     const order = access.order;
+    reviewRedirectPath = getPaymentRedirectPath(order.id, 'review', access.kind);
 
     if (!canReusePaymentOrder(order)) {
       return {
@@ -1786,7 +1826,19 @@ export async function processMercadoPagoBrickPaymentAction(
     const latestTransaction = await getLatestPaymentTransactionByOrderId({
       storeId: store.id,
       orderId: order.id,
+      requirePersistence: true,
     });
+    if (isPaymentBlockedForRetry(latestTransaction)) {
+      return {
+        ok: false,
+        error: isPaymentAwaitingReconciliation(latestTransaction)
+          ? 'Este pedido já recebeu aprovação do pagamento e está em verificação. Não faça um novo pagamento.'
+          : 'Este pedido tem um pagamento estornado ou em disputa e não permite novo pagamento.',
+        status: 'error',
+        reviewRequired: true,
+        redirectPath: reviewRedirectPath,
+      };
+    }
     const baseUrl = await getCurrentStorefrontOrigin(store);
     const environment = getPaymentEnvironmentFromTransaction(latestTransaction);
     const formData = normalizeMercadoPagoBrickFormData(parsed.data.formData);
@@ -1891,6 +1943,14 @@ export async function processMercadoPagoBrickPaymentAction(
       environment,
       source: 'return',
     });
+    const latestReconciledTransaction = reconciliation.ok ? null : await getLatestPaymentTransactionByOrderId({
+      storeId: store.id,
+      orderId: order.id,
+      requirePersistence: true,
+    });
+    const requiresPaymentReview = payment.status === 'approved' ||
+      isPaymentBlockedForRetry(latestReconciledTransaction) ||
+      reconciliation.errorCode === 'payment_prior_approval_requires_review';
     const status = getReconciledBrickStatus(reconciliation);
     await updatePaymentAttempt({
       attemptId: paymentAttempt.id,
@@ -1910,10 +1970,11 @@ export async function processMercadoPagoBrickPaymentAction(
       return {
         ok: false,
         error:
-          reconciliation.errorCode === 'payment_amount_mismatch'
-            ? 'O Mercado Pago retornou um valor diferente do pedido. Tente novamente.'
+          requiresPaymentReview
+            ? 'O pagamento deste pedido está em verificação. Não faça um novo pagamento.'
             : message,
         status,
+        ...(requiresPaymentReview ? { reviewRequired: true, redirectPath: reviewRedirectPath } : {}),
       };
     }
 
@@ -1929,6 +1990,22 @@ export async function processMercadoPagoBrickPaymentAction(
       message,
     };
   } catch (error) {
+    if (
+      reviewRedirectPath && error instanceof Error &&
+      new Set([
+        'payment_already_approved_review_required',
+        'payment_prior_approval_requires_review',
+        'payment_environment_mismatch',
+      ]).has(error.message)
+    ) {
+      return {
+        ok: false,
+        status: 'error',
+        error: 'O pagamento deste pedido está em verificação. Não faça um novo pagamento.',
+        reviewRequired: true,
+        redirectPath: reviewRedirectPath,
+      };
+    }
     if (paymentAttempt) {
       await updatePaymentAttempt({
         attemptId: paymentAttempt.id,

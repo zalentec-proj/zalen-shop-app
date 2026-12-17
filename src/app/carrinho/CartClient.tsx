@@ -657,6 +657,7 @@ export default function CartClient({ customerSession }: Props) {
     useState<PixPaymentStatusSession | null>(null);
   const [isRedirectingToPayment, setIsRedirectingToPayment] = useState(false);
   const [brickRenderKey, setBrickRenderKey] = useState(0);
+  const [brickSubmissionStarted, setBrickSubmissionStarted] = useState(false);
   const [brickStatus, setBrickStatus] = useState<
     'idle' | 'loading' | 'ready' | 'processing' | 'error' | 'done'
   >('idle');
@@ -994,6 +995,7 @@ export default function CartClient({ customerSession }: Props) {
           onSubmit: async (submitData) => {
             setCheckoutError(null);
             setBrickStatus('processing');
+            setBrickSubmissionStarted(true);
 
             const formData = getMercadoPagoBrickFormData(submitData);
             const isPixPayment = getBrickPaymentMethodId(formData) === 'pix';
@@ -1004,6 +1006,14 @@ export default function CartClient({ customerSession }: Props) {
             });
 
             if (!result.ok) {
+              if (result.reviewRequired && result.redirectPath) {
+                setPaymentSession(null);
+                setBrickStatus('done');
+                setCheckoutError(result.error);
+                setIsRedirectingToPayment(true);
+                window.location.href = result.redirectPath;
+                return;
+              }
               setBrickStatus('ready');
               setCheckoutError(result.error);
               setBrickRenderKey((current) => current + 1);
@@ -1469,6 +1479,7 @@ export default function CartClient({ customerSession }: Props) {
     setIsRedirectingToPayment(false);
     setBrickStatus('idle');
     setIsSubmitting(true);
+    setBrickSubmissionStarted(false);
 
     const currentType = getCustomerTypeFromDocumentInput(
       customer.document,
@@ -1508,6 +1519,12 @@ export default function CartClient({ customerSession }: Props) {
     setIsSubmitting(false);
 
     if (!result.ok) {
+      if (result.reviewRequired && result.redirectPath) {
+        setCheckoutError(result.error);
+        setIsRedirectingToPayment(true);
+        window.location.href = result.redirectPath;
+        return;
+      }
       if (result.recovery === 'refresh_shipping') {
         resetCheckoutAttempt();
         clearShippingSelection();
@@ -2381,7 +2398,7 @@ export default function CartClient({ customerSession }: Props) {
                                 ? 'Não foi possível abrir o pagamento embutido.'
                                 : 'Se a tentativa falhar, você poderá pagar este mesmo pedido novamente.'}
                         </p>
-                        {paymentSession.fallbackPaymentUrl ? (
+                        {paymentSession.fallbackPaymentUrl && !brickSubmissionStarted && brickStatus === 'error' ? (
                           <a
                             href={paymentSession.fallbackPaymentUrl}
                             className="inline-flex h-10 items-center justify-center rounded-xl border border-blue-primary/40 px-4 text-xs font-black text-blue-primary transition hover:bg-blue-primary/10"

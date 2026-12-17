@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import { getServerEnv } from '@/lib/env/server';
 import { captureOperationalException } from '@/modules/observability/monitoring.service';
 import { processMercadoPagoPaymentUpdate } from '@/modules/payments/mercado-pago-payment.service';
+import { updatePaymentAttempt } from '@/modules/payments/payment-attempt.repository';
 import {
-  listPendingPaymentAttempts,
-  updatePaymentAttempt,
-} from '@/modules/payments/payment-attempt.repository';
+  listMercadoPagoReconciliationTargets,
+  recordMercadoPagoReconciliationLookupFailure,
+} from '@/modules/payments/payment-reconciliation.repository';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,50 +24,63 @@ async function handle(request: Request) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
 
-  const attempts = await listPendingPaymentAttempts({ limit: 100 });
+  let targets;
+
+  try {
+    targets = await listMercadoPagoReconciliationTargets();
+  } catch (error) {
+    captureOperationalException({ error, area: 'payment', code: 'payment_reconcile_queue_unavailable' });
+    return NextResponse.json({ ok: false, error: 'payment_reconcile_queue_unavailable' }, { status: 503 });
+  }
+
   let processed = 0;
   let failed = 0;
 
-  for (const attempt of attempts) {
-    if (!attempt.externalPaymentId) continue;
-
+  for (const target of targets) {
     const result = await processMercadoPagoPaymentUpdate({
-      storeId: attempt.storeId,
-      paymentId: attempt.externalPaymentId,
-      environment: attempt.environment,
-      source: 'webhook',
+      storeId: target.store_id,
+      paymentId: target.payment_id,
+      environment: target.environment,
+      source: 'cron',
+    }).catch((error) => {
+      captureOperationalException({
+        error,
+        area: 'payment',
+        storeId: target.store_id,
+        code: 'payment_reconcile_processing_failed',
+      });
+      return null;
     });
 
-    if (!result.ok) {
+    if (result?.ok) {
+      processed += 1;
+    } else {
       failed += 1;
+      await recordMercadoPagoReconciliationLookupFailure(target, result?.errorCode).catch((error) => {
+        captureOperationalException({
+          error,
+          area: 'payment',
+          storeId: target.store_id,
+          code: 'payment_reconcile_lookup_failure_not_saved',
+        });
+      });
+    }
+
+    if (result && target.attempt_id) {
       await updatePaymentAttempt({
-        attemptId: attempt.id,
-        storeId: attempt.storeId,
-        externalPaymentId: attempt.externalPaymentId,
-        paymentMethodId: attempt.paymentMethodId,
-        paymentTypeId: attempt.paymentTypeId,
-        status: 'error',
-        lastError: result.errorCode,
+        attemptId: target.attempt_id,
+        storeId: target.store_id,
+        status: result.ok ? result.status : 'error',
+        ...(result.ok ? {} : { lastError: result.errorCode }),
       }).catch((error) => {
         captureOperationalException({
           error,
           area: 'payment',
-          storeId: attempt.storeId,
+          storeId: target.store_id,
           code: 'payment_reconcile_attempt_update_failed',
         });
       });
-      continue;
     }
-
-    processed += 1;
-    await updatePaymentAttempt({
-      attemptId: attempt.id,
-      storeId: attempt.storeId,
-      externalPaymentId: attempt.externalPaymentId,
-      paymentMethodId: attempt.paymentMethodId,
-      paymentTypeId: attempt.paymentTypeId,
-      status: result.status,
-    });
   }
 
   return NextResponse.json({ ok: true, processed, failed });

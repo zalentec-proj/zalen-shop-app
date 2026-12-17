@@ -1,5 +1,15 @@
 # Auditoria de frete, valores e conciliação — 17/12/2026
 
+Atualização após a auditoria: o usuário autorizou corrigir os pontos.
+A implementação local e validação estão registradas em
+`SHIPPING_PAYMENT_FIX_PLAN_2026-12-17.md`. A causa da cotação SuperFrete foi
+reproduzida por teste protegido em produção: ver
+`SUPERFRETE_QUOTE_AUDIT_2026-12-17.md`. As seções de achados abaixo descrevem
+o comportamento auditado antes da correção; release ainda é etapa separada.
+O SKU 877 já foi corrigido em produção após confirmação de medida física,
+com nova cotação válida. Bling recusou a renovação por empresa inativa, e o
+envio automático de vendas está desabilitado; ver `BLING_CONNECTION_AUDIT_2026-12-17.md`.
+
 ## Resultado confirmado pela integração
 
 **O frete de R$ 49,90 foi cobrado. O comprador pagou R$ 324,90.**
@@ -66,9 +76,7 @@ Fontes locais: `docs/integrations/superfrete-research.md`,
 `src/modules/integrations/superfrete/superfrete.client.ts` e os registros de
 `shipping_quotes`, `shipping_methods` e `shipments`, filtrados por loja/pedido.
 
-## Identidade, método e limites
-
-### Por que o frete fixo apareceu e ficou selecionado
+## Por que o frete fixo apareceu e ficou selecionado
 
 Conferência adicional do mesmo pedido:
 
@@ -108,6 +116,8 @@ alterar configuração ou bloquear checkout em produção sem decidir a polític
 Os **13 testes existentes** de `shipment.service.test.ts` passaram; incluem
 preferência pela SuperFrete e contingência nativa, mas não validam controle
 efetivo dessa flag nem uma confirmação explícita do comprador.
+
+## Identidade, método e limites
 
 O usuário solicitou auditoria detalhada pela integração e informou não ter
 acesso à conta bancária do lojista. Foram usados o Supabase e as credenciais

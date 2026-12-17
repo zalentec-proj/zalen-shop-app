@@ -4,6 +4,67 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
+## Correções de frete e pagamento — prontas para liberação (17/12/2026)
+
+- Objetivo autorizado: corrigir a auditoria de frete/pagamento e comparar com
+  Nuvemshop. Branch `codex/fix-shipping-payment-reconciliation`, integrada com
+  produção `f137321` no merge `f6e8e11`; cache/cron de dezembro preservados.
+- **Reparo de dado já aplicado em produção**: usuário confirmou 12 × 7 × 16 cm
+  para SKU 877. UPDATE com store_id/SKU/item do pedido e valores antigos exatos
+  alterou uma linha de 1200 × 700 × 1600 para 12 × 7 × 16; peso 0,15 kg,
+  preço/estoque preservados. Zero cotações abertas para expirar. Readback correto.
+- **SuperFrete comprovada**: dados antigos retornaram 400 (`correios.height`,
+  `package_dimensions_sum_or_weight`); token válido, fallback configurado false.
+  Após o reparo salvo, mesma cotação retornou 200 em 2347 ms: PAC 23.93,
+  SEDEX 46.85, Jadlog 21.85. Só cálculo, sem etiqueta. Resposta original das
+  08:52 não foi salva; não afirmar que esses eram os preços históricos.
+- **Bling não saudável**: status cadastrado connected; GET 401, refresh OAuth
+  403 FORBIDDEN com indicação de empresa inativa. Sem credenciais alteradas.
+  A causa administrativa da inatividade e a unidade original não foram
+  consultadas. `orderSend.enabled` ausente = false: vendas automáticas ao ERP
+  desabilitadas. Não ativadas nesta tarefa. Após regularização, validar acesso,
+  conferir dimensões/unidade no ERP e só então avaliar envio de pedidos.
+- Antes do reparo eram 13 de 532 variantes físicas ativas >500 cm; restam 12
+  para conferir, sem divisão em lote. Sync futura pode sobrescrever o SKU 877
+  se a fonte ainda estiver errada. Sem alterar unidades no ERP indisponível.
+- **Código concluído, ainda não publicado**: composição financeira real Pro,
+  validação estrita Brick; evidência aprovada/refund/chargeback preservada;
+  bloqueio server-side de nova cobrança em revisão; telas sem falso sucesso
+  ou remount do Brick após submissão. Cron inclui Pro com ID conhecido,
+  recuperação por alvo/ambiente, cooldown e erros permitidos, limite 24h/100.
+  SuperFrete valida HTTP/dados/preço/moeda, respeita fallback explícito apenas
+  em falha transitória e cacheia levando política/dimensões em conta.
+- Duas migrations locais **não aplicadas**:
+  `20261217184743_gate_mercado_pago_reconciliation.sql` (RPC de seleção/gate)
+  e `20261217190332_preserve_mercado_pago_payment_evidence.sql` (trigger de
+  evidência + RPC de baixa atômica bloqueando a transação e conferindo valor).
+  Aplicar ambas antes de publicar o código que usa as RPCs. ACL service_role,
+  SECURITY INVOKER; não relaxar RLS.
+- Revisão independente final sem novos P1. Testes: **618/618, 92 arquivos**;
+  TypeScript, scanner e diff check verdes. Cobertura configurada dos quatro
+  módulos críticos: 99,37% statements, 89,17% branches (não toda a aplicação).
+  PGlite: bootstrap, ambas migrations e ambas suítes SQL em sequência verdes;
+  cron stub não valida despacho HTTP real. Build final Next 16.3.8 passou.
+- Limite conhecido: duas cobranças simultâneas com IDs ainda desconhecidos não
+  têm serialização global. Nenhuma duplicidade observada no pedido auditado;
+  não anunciar garantia geral contra todo duplo pagamento ou exactly-once.
+- Pedido auditado segue pending/pending, total 324.9; transação error com
+  raw_status approved e payment_amount_mismatch. **Sem baixa manual**, nova
+  cobrança, etiqueta, mensagem, reembolso ou alteração de credenciais. Migrações,
+  código novo e reprocessamento real ainda não liberados. Domínios continuam
+  apontados a `dpl_6jyhZmkJXgS365UPCGXvq634kvfF` / `f137321`.
+- Diagnósticos em builds protegidos, encerrados sem release. Não exportadas
+  variáveis Sensitive; saídas sanitizadas. Scripts diagnósticos temporários removidos após a conferência final; relatórios sanitizados preservados.
+- Relatórios: `SHIPPING_PAYMENT_FIX_PLAN_2026-12-17.md`,
+  `SUPERFRETE_QUOTE_AUDIT_2026-12-17.md`, `BLING_CONNECTION_AUDIT_2026-12-17.md`
+  e `PAYMENT_AMOUNT_AUDIT_2026-12-17.md` nesta pasta.
+- Próximo passo exato: liberar o conjunto de banco/aplicação desta revisão
+  versionada em `codex/fix-shipping-payment-reconciliation`. Liberar ambas migrations e código juntos após revisão da publicação;
+  consultar o estado atual do pagamento antes de reprocessar. Reprocessamento
+  pode acionar e-mail/marketing/WhatsApp e envio ERP se habilitado: informar
+  o efeito concreto e evitar repetir envio/aviso. Regularização Bling depende
+  do responsável pela empresa; não pedir conta bancária do lojista.
+
 ## Auditoria financeira concluída pela integração (17/12/2026)
 
 - Objetivo: auditoria detalhada de frete cobrado, pendência e prevenção de

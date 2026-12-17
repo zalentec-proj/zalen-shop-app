@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  getServerEnv: vi.fn(),
+  captureOperationalException: vi.fn(),
   getShippingOrigin: vi.fn(),
   getReusableRates: vi.fn(),
   insertQuotes: vi.fn(),
@@ -9,6 +11,12 @@ const mocks = vi.hoisted(() => ({
   hasActiveSuperFreteMethod: vi.fn(),
   getProductById: vi.fn(),
   getShippingQuote: vi.fn(),
+}));
+
+vi.mock('@/lib/env/server', () => ({ getServerEnv: mocks.getServerEnv }));
+
+vi.mock('@/modules/observability/monitoring.service', () => ({
+  captureOperationalException: mocks.captureOperationalException,
 }));
 
 vi.mock('@/modules/catalog/product.service', () => ({
@@ -33,6 +41,7 @@ vi.mock('./providers/superfrete', () => ({
   hasActiveSuperFreteMethod: mocks.hasActiveSuperFreteMethod,
 }));
 
+import { SuperFreteQuoteError } from '@/modules/integrations/superfrete/superfrete.client';
 import {
   getShippingItemsHash,
   quoteShipping,
@@ -106,6 +115,7 @@ const input = {
 
 describe('shipping quote fallback', () => {
   beforeEach(() => {
+    mocks.getServerEnv.mockReturnValue({ ENABLE_MANUAL_SHIPPING_FALLBACK: 'true' });
     mocks.getShippingOrigin.mockResolvedValue(origin);
     mocks.getReusableRates.mockResolvedValue([]);
     mocks.listShippingMethods.mockResolvedValue([externalMethod, nativeMethod]);
@@ -114,6 +124,7 @@ describe('shipping quote fallback', () => {
     mocks.getProductById.mockResolvedValue({
       requiresShipping: true,
       freeShipping: false,
+      variants: [],
     });
   });
 
@@ -172,10 +183,12 @@ describe('shipping quote fallback', () => {
   });
 
   it.each([
-    ['returns no available services', () => Promise.resolve([])],
-    ['fails to quote', () => Promise.reject(new Error('superfrete_quote_failed'))],
-  ])('uses an active native method when SuperFrete %s', async (_scenario, quote) => {
-    mocks.calculateSuperFreteRates.mockImplementation(quote);
+    ['timeout', new SuperFreteQuoteError('superfrete_quote_timeout')],
+    ['network error', new SuperFreteQuoteError('superfrete_quote_network_failed')],
+    ['HTTP 429', new SuperFreteQuoteError('superfrete_quote_failed', 429)],
+    ['HTTP 503', new SuperFreteQuoteError('superfrete_quote_failed', 503)],
+  ])('uses the active native method on %s when fallback is enabled', async (_scenario, error) => {
+    mocks.calculateSuperFreteRates.mockRejectedValue(error);
 
     await expect(quoteShipping(input)).resolves.toMatchObject([
       {
@@ -185,12 +198,119 @@ describe('shipping quote fallback', () => {
         price: 49.9,
       },
     ]);
+    expect(mocks.captureOperationalException).toHaveBeenCalledWith(
+      expect.objectContaining({ area: 'shipping', storeId: input.storeId, code: error.code })
+    );
+  });
+
+  it.each([
+    new SuperFreteQuoteError('superfrete_quote_timeout'),
+    new SuperFreteQuoteError('superfrete_quote_failed', 500),
+  ])('preserves $code when fallback is disabled', async (error) => {
+    mocks.getServerEnv.mockReturnValue({ ENABLE_MANUAL_SHIPPING_FALLBACK: 'false' });
+    mocks.calculateSuperFreteRates.mockRejectedValue(error);
+
+    await expect(quoteShipping(input)).rejects.toBe(error);
+    expect(mocks.insertQuotes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new SuperFreteQuoteError('superfrete_quote_failed', 400),
+    new SuperFreteQuoteError('superfrete_quote_failed', 422),
+    new SuperFreteQuoteError('superfrete_quote_failed', 401),
+    new SuperFreteQuoteError('superfrete_quote_failed', 403),
+    new SuperFreteQuoteError('superfrete_token_missing'),
+    new SuperFreteQuoteError('superfrete_config_invalid'),
+    new SuperFreteQuoteError('superfrete_quote_invalid_response'),
+    new SuperFreteQuoteError('superfrete_no_services'),
+    new Error('shipping_origin_required'),
+  ])('rejects non-transient error %s even when fallback is enabled', async (error) => {
+    mocks.calculateSuperFreteRates.mockRejectedValue(error);
+
+    await expect(quoteShipping(input)).rejects.toBe(error);
+    expect(mocks.insertQuotes).not.toHaveBeenCalled();
+  });
+
+  it('does not use a fixed rate when no carrier can quote the parcel', async () => {
+    mocks.calculateSuperFreteRates.mockResolvedValue([]);
+
+    await expect(quoteShipping(input)).resolves.toEqual([]);
+    expect(mocks.insertQuotes).not.toHaveBeenCalled();
+  });
+
+  it('keeps native methods available when there is no active external method', async () => {
+    mocks.getServerEnv.mockReturnValue({ ENABLE_MANUAL_SHIPPING_FALLBACK: 'false' });
+    mocks.listShippingMethods.mockResolvedValue([nativeMethod]);
+    mocks.hasActiveSuperFreteMethod.mockReturnValue(false);
+
+    await expect(quoteShipping(input)).resolves.toMatchObject([{ methodId: nativeMethod.id }]);
+    expect(mocks.calculateSuperFreteRates).not.toHaveBeenCalled();
+  });
+
+  it('never serves a cached native fallback under the external-only policy', async () => {
+    mocks.getServerEnv.mockReturnValue({ ENABLE_MANUAL_SHIPPING_FALLBACK: 'false' });
+    mocks.getReusableRates.mockResolvedValue([
+      {
+        methodId: nativeMethod.id,
+        kind: 'fixed',
+        serviceCode: nativeMethod.serviceCode,
+        serviceName: nativeMethod.name,
+        price: 49.9,
+      },
+    ]);
+    const error = new SuperFreteQuoteError('superfrete_quote_timeout');
+    mocks.calculateSuperFreteRates.mockRejectedValue(error);
+
+    await expect(quoteShipping(input)).rejects.toBe(error);
+  });
+
+  it('partitions cached quotes when fallback or active method settings change', async () => {
+    mocks.calculateSuperFreteRates.mockResolvedValue([]);
+    await quoteShipping(input);
+    const firstKey = mocks.getReusableRates.mock.lastCall?.[0].cacheKey;
+
+    mocks.getServerEnv.mockReturnValue({ ENABLE_MANUAL_SHIPPING_FALLBACK: 'false' });
+    await quoteShipping(input);
+    const withoutFallback = mocks.getReusableRates.mock.lastCall?.[0].cacheKey;
+
+    mocks.listShippingMethods.mockResolvedValue([
+      { ...externalMethod, updatedAt: '2026-02-01T00:00:00.000Z' },
+      nativeMethod,
+    ]);
+    await quoteShipping(input);
+    const afterMethodEdit = mocks.getReusableRates.mock.lastCall?.[0].cacheKey;
+
+    expect(withoutFallback).not.toBe(firstKey);
+    expect(afterMethodEdit).not.toBe(withoutFallback);
+  });
+
+  it('does not reuse an external quote after variant dimensions change without a product revision', async () => {
+    const catalogueItem = {
+      requiresShipping: true,
+      freeShipping: false,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    mocks.getProductById.mockResolvedValue({
+      ...catalogueItem,
+      variants: [{ id: 'variant-1', height: 7, width: 12, depth: 16, weight: 0.15 }],
+    });
+    mocks.calculateSuperFreteRates.mockResolvedValue([]);
+    await quoteShipping(input);
+    const originalKey = mocks.getReusableRates.mock.lastCall?.[0].cacheKey;
+
+    mocks.getProductById.mockResolvedValue({
+      ...catalogueItem,
+      variants: [{ id: 'variant-1', height: 700, width: 1200, depth: 1600, weight: 0.15 }],
+    });
+    await quoteShipping(input);
+
+    expect(mocks.getReusableRates.mock.lastCall?.[0].cacheKey).not.toBe(originalKey);
   });
 
   it('charges the native fallback above the former Brasil Drones threshold when the rule is disabled', async () => {
     mocks.listShippingMethods.mockResolvedValue([externalMethod, nativeMethod]);
     mocks.calculateSuperFreteRates.mockRejectedValue(
-      new Error('superfrete_quote_failed')
+      new SuperFreteQuoteError('superfrete_quote_failed', 503)
     );
 
     await expect(
@@ -212,7 +332,7 @@ describe('shipping quote fallback', () => {
       nativeMethodWithSubtotalFreeShipping,
     ]);
     mocks.calculateSuperFreteRates.mockRejectedValue(
-      new Error('superfrete_quote_failed')
+      new SuperFreteQuoteError('superfrete_quote_failed', 503)
     );
 
     const rates = await quoteShipping({
@@ -232,7 +352,7 @@ describe('shipping quote fallback', () => {
   it('preserves the external error when no native method can serve checkout', async () => {
     mocks.listShippingMethods.mockResolvedValue([externalMethod]);
     mocks.calculateSuperFreteRates.mockRejectedValue(
-      new Error('superfrete_quote_failed')
+      new SuperFreteQuoteError('superfrete_quote_failed', 503)
     );
 
     await expect(quoteShipping(input)).rejects.toThrow(
@@ -254,6 +374,7 @@ describe('shipping quote fallback', () => {
     mocks.getProductById.mockResolvedValue({
       requiresShipping: true,
       freeShipping: true,
+      variants: [],
     });
     mocks.getShippingQuote.mockResolvedValue({
       id: 'quote-1',
@@ -274,7 +395,7 @@ describe('shipping quote fallback', () => {
       updatedAt: new Date().toISOString(),
     });
     mocks.calculateSuperFreteRates.mockRejectedValue(
-      new Error('superfrete_quote_timeout')
+      new SuperFreteQuoteError('superfrete_quote_timeout')
     );
 
     await expect(
@@ -292,6 +413,7 @@ describe('shipping quote fallback', () => {
     mocks.getProductById.mockResolvedValue({
       requiresShipping: true,
       freeShipping: true,
+      variants: [],
     });
     mocks.calculateSuperFreteRates.mockResolvedValue([
       {
@@ -327,6 +449,7 @@ describe('shipping quote fallback', () => {
     mocks.getProductById.mockImplementation(async (_storeId, productId) => ({
       requiresShipping: true,
       freeShipping: productId === 'product-1',
+      variants: [],
     }));
     mocks.calculateSuperFreteRates.mockResolvedValue([
       {
@@ -372,6 +495,7 @@ describe('shipping quote fallback', () => {
     mocks.getProductById.mockResolvedValue({
       requiresShipping: true,
       freeShipping: true,
+      variants: [],
     });
     await quoteShipping(input);
     const freeCacheKey = mocks.getReusableRates.mock.calls[1][0].cacheKey;

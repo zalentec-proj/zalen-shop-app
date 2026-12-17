@@ -1,3 +1,4 @@
+import type { MercadoPagoPaymentFinancials } from './mercado-pago-financials';
 import type { Order } from '@/modules/orders/order.types';
 import type { StoreIntegrationStatus } from '@/modules/integrations/core/store-integration.types';
 
@@ -142,6 +143,9 @@ export interface MercadoPagoBrickPaymentResult {
 }
 
 export interface MercadoPagoPaymentLookupResult {
+  financial: MercadoPagoPaymentFinancials;
+  environment: MercadoPagoEnvironment;
+  collectorMatches?: boolean;
   id: string;
   status?: string;
   statusDetail?: string;

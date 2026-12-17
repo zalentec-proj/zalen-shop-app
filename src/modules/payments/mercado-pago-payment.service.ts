@@ -6,8 +6,9 @@ import {
 } from '@/modules/integrations/mercado-pago/mercado-pago.connector';
 import type {
   MercadoPagoEnvironment,
-  MercadoPagoPaymentInstructions,
+  MercadoPagoPaymentLookupResult,
 } from '@/modules/integrations/mercado-pago/mercado-pago.types';
+import { amountInCents } from '@/modules/integrations/mercado-pago/mercado-pago-financials';
 import { tryAutoSendOrderToBling } from '@/modules/integrations/bling/orders/bling-order-send.service';
 import {
   getStaticActiveStoreContext,
@@ -26,10 +27,11 @@ import type {
   OrderStatus,
   PaymentStatus,
 } from '@/modules/orders/order.types';
-import { upsertPaymentTransaction } from './payment-transaction.repository';
+import { getLatestPaymentTransactionByOrderId, upsertPaymentTransaction } from './payment-transaction.repository';
+import { isPaymentAwaitingReconciliation, isPaymentEvidenceConflict } from './payment-review';
 import type { PaymentTransactionStatus } from './payment-transaction.types';
 
-type PaymentUpdateSource = 'return' | 'webhook' | 'poll';
+type PaymentUpdateSource = 'return' | 'webhook' | 'poll' | 'cron';
 
 export type MercadoPagoPaymentProcessingStatus =
   | 'approved'
@@ -104,68 +106,87 @@ export function mapMercadoPagoStatus(status: string | undefined): PaymentStateMa
   }
 }
 
-export function amountsMatch(paymentAmount: number | undefined, order: OrderListItem) {
-  if (typeof paymentAmount !== 'number') {
-    return false;
+function getApprovedAmountError(payment: MercadoPagoPaymentLookupResult, order: OrderListItem) {
+  const financial = payment.financial;
+  if (order.status === 'cancelled') return 'payment_cancelled_order_review';
+  if (financial.invalid) return 'payment_invalid_financial_fields';
+  if (financial.captured === false) return 'payment_not_captured';
+  if (payment.statusDetail && payment.statusDetail !== 'accredited') return 'payment_approval_detail_review';
+  if (financial.transaction_amount_refunded || financial.refund_count) return 'payment_refund_review';
+  if (financial.coupon_amount || financial.overpaid_amount) return 'payment_adjustment_review';
+
+  const total = amountInCents(order.total);
+  const subtotal = amountInCents(order.subtotal);
+  const freight = amountInCents(order.shippingTotal);
+  const charged = amountInCents(financial.transaction_amount);
+  const paid = amountInCents(financial.total_paid_amount);
+  const shipping = amountInCents(financial.shipping_amount);
+
+  if (
+    !total || subtotal === undefined || freight === undefined || charged === undefined ||
+    amountInCents(order.discountTotal) !== 0 || subtotal + freight !== total
+  ) {
+    return 'payment_amount_mismatch';
   }
 
-  return Math.round(paymentAmount * 100) === Math.round(order.total * 100);
-}
-
-function getMetadataString(
-  metadata: Record<string, unknown> | undefined,
-  key: string
-) {
-  const value = metadata?.[key];
-
-  return typeof value === 'string' ? value : undefined;
-}
-
-function getExpectedLiveMode(environment: MercadoPagoEnvironment | undefined) {
-  if (!environment) {
-    return undefined;
+  // The buyer may pay interest in installments. Merchant fees affect the net receipt only.
+  if (paid !== undefined && (paid < total || (paid > total && (financial.installments ?? 0) < 2))) {
+    return 'payment_amount_mismatch';
   }
 
-  return environment === 'production';
+  if (shipping === undefined || shipping === 0) {
+    return charged === total ? undefined : 'payment_amount_mismatch';
+  }
+
+  // Our direct Brick POST always sends the full order total. Only Pro splits items and freight.
+  if (
+    payment.metadata?.checkout_mode === 'payment_brick' || charged !== subtotal ||
+    shipping !== freight || paid === undefined || financial.captured !== true
+  ) {
+    return 'payment_amount_mismatch';
+  }
+  return undefined;
 }
 
 function getReconciliationError(input: {
-  payment: Awaited<ReturnType<typeof getMercadoPagoPayment>>;
+  payment: MercadoPagoPaymentLookupResult;
   order: OrderListItem;
   storeId: string;
   environment?: MercadoPagoEnvironment;
   transactionStatus: PaymentTransactionStatus;
 }) {
-  const metadataOrderId = getMetadataString(input.payment.metadata, 'order_id');
-  const metadataStoreId = getMetadataString(input.payment.metadata, 'store_id');
+  if (input.payment.collectorMatches === false) return 'payment_collector_mismatch';
+  const metadataOrderId = input.payment.metadata?.order_id;
+  const metadataStoreId = input.payment.metadata?.store_id;
 
-  if (metadataOrderId && metadataOrderId !== input.order.id) {
+  if (metadataOrderId !== undefined && metadataOrderId !== input.order.id) {
     return 'payment_metadata_order_mismatch';
   }
 
-  if (metadataStoreId && metadataStoreId !== input.storeId) {
+  if (metadataStoreId !== undefined && metadataStoreId !== input.storeId) {
     return 'payment_metadata_store_mismatch';
   }
 
   if (
     input.transactionStatus === 'approved' &&
-    input.payment.currencyId &&
     input.payment.currencyId !== 'BRL'
   ) {
     return 'payment_currency_mismatch';
   }
 
-  const expectedLiveMode = getExpectedLiveMode(input.environment);
+  const environment = input.environment ?? input.payment.environment;
+  const metadataEnvironment = input.payment.metadata?.environment;
+  if (metadataEnvironment !== undefined && metadataEnvironment !== environment) return 'payment_environment_mismatch';
+  const expectedLiveMode = environment === 'production';
 
   if (
-    typeof expectedLiveMode === 'boolean' &&
-    typeof input.payment.liveMode === 'boolean' &&
+    (input.transactionStatus === 'approved' || typeof input.payment.liveMode === 'boolean') &&
     input.payment.liveMode !== expectedLiveMode
   ) {
     return 'payment_environment_mismatch';
   }
 
-  return undefined;
+  return input.transactionStatus === 'approved' ? getApprovedAmountError(input.payment, input.order) : undefined;
 }
 
 function toSafeLookupError(error: unknown) {
@@ -178,52 +199,6 @@ function toSafeLookupError(error: unknown) {
   }
 
   return 'mercado_pago_lookup_failed';
-}
-
-async function persistPaymentState(input: {
-  storeId: string;
-  order: OrderListItem;
-  paymentId: string;
-  rawStatus?: string;
-  rawStatusDetail?: string;
-  transactionStatus: PaymentTransactionStatus;
-  lastError?: string;
-  amount: number;
-  source: PaymentUpdateSource;
-  approvedAt?: string;
-  currencyId?: string;
-  liveMode?: boolean;
-  environment?: MercadoPagoEnvironment;
-  paymentMethodId?: string;
-  paymentTypeId?: string;
-  paymentInstructions?: MercadoPagoPaymentInstructions;
-}) {
-  const processedAt = new Date().toISOString();
-
-  await upsertPaymentTransaction({
-    storeId: input.storeId,
-    orderId: input.order.id,
-    provider: 'mercado_pago',
-    externalPaymentId: input.paymentId,
-    externalReference: input.order.id,
-    status: input.transactionStatus,
-    amount: input.amount,
-    rawStatus: input.rawStatus,
-    rawStatusDetail: input.rawStatusDetail,
-    approvedAt: input.approvedAt,
-    processedAt,
-    lastError: input.lastError,
-    metadata: {
-      source: input.source,
-      order_number: input.order.orderNumber,
-      environment: input.environment,
-      currency_id: input.currencyId,
-      live_mode: input.liveMode,
-      payment_method_id: input.paymentMethodId,
-      payment_type_id: input.paymentTypeId,
-      payment_instructions: input.paymentInstructions,
-    },
-  });
 }
 
 export async function processMercadoPagoPaymentUpdate(input: {
@@ -249,6 +224,9 @@ export async function processMercadoPagoPaymentUpdate(input: {
     };
   }
 
+  if (payment.id !== input.paymentId.trim()) {
+    return { ok: false, status: 'error', paymentId: input.paymentId, errorCode: 'payment_id_mismatch' };
+  }
   if (!payment.externalReference) {
     return {
       ok: false,
@@ -273,118 +251,114 @@ export async function processMercadoPagoPaymentUpdate(input: {
     };
   }
 
+  const previous = await getLatestPaymentTransactionByOrderId({
+    storeId: input.storeId, orderId: order.id, requirePersistence: true,
+  });
+  // Checkout creation anchors the environment. A test payment can never claim an unanchored order.
+  const checkoutEnvironment = previous?.metadata?.environment;
+  if ((checkoutEnvironment !== undefined || payment.environment === 'test') && checkoutEnvironment !== payment.environment) {
+    return {
+      ok: false, status: 'error', paymentId: payment.id, orderId: order.id,
+      orderNumber: order.orderNumber, errorCode: 'payment_environment_mismatch',
+    };
+  }
+  const samePayment = previous?.externalPaymentId === payment.id;
+  const reversal = payment.status === 'charged_back' || payment.status === 'refunded';
+  const priorApproval = isPaymentAwaitingReconciliation(previous) || order.paymentStatus === 'paid';
+  const priorReversal = previous?.rawStatus === 'charged_back' || previous?.status === 'refunded' || order.paymentStatus === 'refunded';
+
+  const keepApproval = priorApproval && (!samePayment || (payment.status !== 'approved' && !reversal));
+  const keepReversal = priorReversal && (!samePayment || !reversal);
+  if (keepApproval || keepReversal) {
+    return {
+      ok: false, status: 'error', paymentId: payment.id, orderId: order.id,
+      orderNumber: order.orderNumber, errorCode: 'payment_prior_approval_requires_review',
+    };
+  }
+
   const mapping = mapMercadoPagoStatus(payment.status);
-  const amount = payment.transactionAmount ?? order.total;
   const reconciliationError = getReconciliationError({
-    payment,
-    order,
-    storeId: input.storeId,
-    environment: input.environment,
+    payment, order, storeId: input.storeId, environment: input.environment,
     transactionStatus: mapping.transactionStatus,
   });
-
-  if (
-    mapping.transactionStatus === 'approved' &&
-    !amountsMatch(payment.transactionAmount, order)
-  ) {
-    await persistPaymentState({
+  if (reconciliationError && reversal && (priorApproval || priorReversal)) {
+    return {
+      ok: false, status: 'error', paymentId: payment.id, orderId: order.id,
+      orderNumber: order.orderNumber, errorCode: reconciliationError,
+    };
+  }
+  const status = reconciliationError ? 'error' : mapping.transactionStatus;
+  const processedAt = new Date().toISOString();
+  try {
+    await upsertPaymentTransaction({
       storeId: input.storeId,
-      order,
-      paymentId: payment.id,
+      orderId: order.id,
+      provider: 'mercado_pago',
+      externalPaymentId: payment.id,
+      externalReference: order.id,
+      status,
+      amount: status === 'approved' ? order.total : payment.transactionAmount ?? order.total,
       rawStatus: payment.status,
       rawStatusDetail: payment.statusDetail,
-      transactionStatus: 'error',
-      amount,
-      source: input.source,
-      lastError: 'payment_amount_mismatch',
-      currencyId: payment.currencyId,
-      liveMode: payment.liveMode,
-      environment: input.environment,
-      paymentMethodId: payment.paymentMethodId,
-      paymentTypeId: payment.paymentTypeId,
-      paymentInstructions: payment.paymentInstructions,
+      approvedAt: status === 'approved' ? processedAt : undefined,
+      processedAt,
+      lastError: reconciliationError ?? mapping.lastError ?? null,
+      metadata: {
+        source: input.source,
+        order_number: order.orderNumber,
+        environment: payment.environment,
+        currency_id: payment.currencyId,
+        live_mode: payment.liveMode,
+        payment_method_id: payment.paymentMethodId,
+        payment_type_id: payment.paymentTypeId,
+        payment_instructions: payment.paymentInstructions,
+        financial: payment.financial,
+      },
     });
-
+  } catch (error) {
+    if (!(error instanceof Error) || !isPaymentEvidenceConflict(error.message)) throw error;
     return {
-      ok: false,
-      status: 'error',
-      paymentId: payment.id,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      errorCode: 'payment_amount_mismatch',
+      ok: false, status: 'error', paymentId: payment.id, orderId: order.id,
+      orderNumber: order.orderNumber, errorCode: error.message,
     };
   }
 
   if (reconciliationError) {
-    await persistPaymentState({
-      storeId: input.storeId,
-      order,
-      paymentId: payment.id,
-      rawStatus: payment.status,
-      rawStatusDetail: payment.statusDetail,
-      transactionStatus: 'error',
-      amount,
-      source: input.source,
-      lastError: reconciliationError,
-      currencyId: payment.currencyId,
-      liveMode: payment.liveMode,
-      environment: input.environment,
-      paymentMethodId: payment.paymentMethodId,
-      paymentTypeId: payment.paymentTypeId,
-      paymentInstructions: payment.paymentInstructions,
-    });
-
     return {
-      ok: false,
-      status: 'error',
-      paymentId: payment.id,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      errorCode: reconciliationError,
+      ok: false, status: 'error', paymentId: payment.id, orderId: order.id,
+      orderNumber: order.orderNumber, errorCode: reconciliationError,
     };
   }
 
-  const approvedAt =
-    mapping.transactionStatus === 'approved'
-      ? new Date().toISOString()
-      : undefined;
-
-  await persistPaymentState({
-    storeId: input.storeId,
-    order,
-    paymentId: payment.id,
-    rawStatus: payment.status,
-    rawStatusDetail: payment.statusDetail,
-    transactionStatus: mapping.transactionStatus,
-    amount,
-    source: input.source,
-    approvedAt,
-    lastError: mapping.lastError,
-    currencyId: payment.currencyId,
-    liveMode: payment.liveMode,
-    environment: input.environment,
-    paymentMethodId: payment.paymentMethodId,
-    paymentTypeId: payment.paymentTypeId,
-    paymentInstructions: payment.paymentInstructions,
-  });
-
   let transitionedToPaid = false;
+  let updatedPaymentState = false;
 
   if (mapping.transactionStatus === 'approved') {
     transitionedToPaid = await markOrderPaymentApprovedIfPendingInRepository({
       storeId: input.storeId,
       orderId: order.id,
+      paymentId: payment.id,
     });
   } else if (mapping.orderPaymentStatus) {
-    await updateOrderPaymentStateInRepository({
+    updatedPaymentState = await updateOrderPaymentStateInRepository({
       storeId: input.storeId,
       orderId: order.id,
       paymentStatus: mapping.orderPaymentStatus,
+      chargeback: payment.status === 'charged_back',
       status: mapping.orderStatus,
     });
   }
 
-  const wasAlreadyPaid = order.paymentStatus === 'paid';
+  const alreadyPaid = mapping.transactionStatus === 'approved' && !transitionedToPaid;
+  if (mapping.orderPaymentStatus && !transitionedToPaid && !updatedPaymentState) {
+    const current = await getOrderByIdFromRepository(input.storeId, order.id);
+    if (!alreadyPaid || current?.paymentStatus !== 'paid') {
+      return {
+        ok: false, status: 'error', paymentId: payment.id, orderId: order.id,
+        orderNumber: order.orderNumber, errorCode: 'payment_order_state_changed',
+      };
+    }
+  }
   let blingTriggered = false;
 
   if (mapping.transactionStatus === 'approved' && transitionedToPaid) {
@@ -412,7 +386,7 @@ export async function processMercadoPagoPaymentUpdate(input: {
       status: 'approved',
     }).catch(() => undefined);
     await enqueueOrderWhatsAppNotification({ storeId: input.storeId, storeName: store.shortName, order, eventKey: 'payment_approved' }).catch(() => undefined);
-  } else if (mapping.orderPaymentStatus === 'pending' && input.source !== 'poll') {
+  } else if (updatedPaymentState && mapping.orderPaymentStatus === 'pending' && input.source !== 'poll' && input.source !== 'cron') {
     await sendPaymentStatusStoreEmail({
       storeId: input.storeId,
       storeName: store.shortName,
@@ -420,7 +394,7 @@ export async function processMercadoPagoPaymentUpdate(input: {
       status: 'pending',
     }).catch(() => undefined);
     await enqueueOrderWhatsAppNotification({ storeId: input.storeId, storeName: store.shortName, order, eventKey: 'payment_pending', idempotencySuffix: payment.id }).catch(() => undefined);
-  } else if (mapping.orderPaymentStatus === 'failed') {
+  } else if (updatedPaymentState && mapping.orderPaymentStatus === 'failed') {
     await sendPaymentStatusStoreEmail({
       storeId: input.storeId,
       storeName: store.shortName,
@@ -436,7 +410,7 @@ export async function processMercadoPagoPaymentUpdate(input: {
     paymentId: payment.id,
     orderId: order.id,
     orderNumber: order.orderNumber,
-    alreadyPaid: wasAlreadyPaid,
+    alreadyPaid,
     blingTriggered,
     errorCode: mapping.lastError,
   };

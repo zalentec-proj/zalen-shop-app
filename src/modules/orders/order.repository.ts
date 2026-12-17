@@ -805,11 +805,12 @@ export async function updateOrderPaymentStateInRepository(input: {
   orderId: string;
   paymentStatus: PaymentStatus;
   status?: OrderStatus;
+  chargeback?: boolean;
 }) {
   const supabase = createOptionalAdminClient();
 
   if (!supabase) {
-    return;
+    return false;
   }
 
   const payload: Record<string, unknown> = {
@@ -821,15 +822,22 @@ export async function updateOrderPaymentStateInRepository(input: {
     payload.status = input.status;
   }
 
-  const { error } = await supabase
+  let query = supabase
     .from('orders')
     .update(payload)
     .eq('id', input.orderId)
     .eq('store_id', input.storeId);
+  if (input.paymentStatus === 'pending' || (input.paymentStatus === 'failed' && !input.chargeback)) {
+    query = query.in('payment_status', ['pending', 'failed']);
+  } else if (input.chargeback) {
+    query = query.neq('payment_status', 'refunded');
+  }
+  const { data, error } = await query.select('id').maybeSingle();
 
   if (error) {
     throw new Error('Unable to update order payment state.');
   }
+  return Boolean(data);
 }
 
 export async function updateOrderFulfillmentStateInRepository(input: {
@@ -862,31 +870,18 @@ export async function updateOrderFulfillmentStateInRepository(input: {
 export async function markOrderPaymentApprovedIfPendingInRepository(input: {
   storeId: string;
   orderId: string;
+  paymentId: string;
 }): Promise<boolean> {
   const supabase = createOptionalAdminClient();
+  if (!supabase) throw new Error('Unable to approve order payment state.');
 
-  if (!supabase) {
-    return false;
-  }
-
-  const { data, error } = await supabase
-    .from('orders')
-    .update({
-      payment_status: 'paid',
-      status: 'confirmed',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', input.orderId)
-    .eq('store_id', input.storeId)
-    .neq('payment_status', 'paid')
-    .select('id')
-    .maybeSingle();
-
-  if (error) {
-    throw new Error('Unable to approve order payment state.');
-  }
-
-  return Boolean(data);
+  const { data, error } = await supabase.rpc('approve_order_for_mercado_pago_payment', {
+    p_store_id: input.storeId,
+    p_order_id: input.orderId,
+    p_payment_id: input.paymentId,
+  });
+  if (error) throw new Error('Unable to approve order payment state.');
+  return data === true;
 }
 
 export async function listOrdersWithSourceFromRepository(

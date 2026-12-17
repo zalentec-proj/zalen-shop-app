@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { createOptionalClient } from '@/lib/supabase/server';
 import { getCustomerOrderForUser } from '@/modules/customer-account/customer-account.service';
+import { isPaymentAwaitingReconciliation, isPaymentBlockedForRetry } from '@/modules/payments/payment-review';
 import { getMercadoPagoPayment } from '@/modules/integrations/mercado-pago/mercado-pago.connector';
 import type {
   MercadoPagoEnvironment,
@@ -104,6 +105,7 @@ function paymentNoticeLabel(value: string | undefined) {
     pending:
       'Pagamento gerado. Conclua pelo Mercado Pago ou use a opção abaixo para continuar.',
     retry_error: 'Não foi possível iniciar um novo pagamento agora.',
+    review: 'O pagamento está em verificação. Não faça um novo pagamento para este pedido.',
   };
 
   return value ? labels[value] : undefined;
@@ -381,22 +383,37 @@ export default async function CustomerOrderDetailPage({
     order.shippingMetadata,
     'deliveryTimeLabel'
   );
-  const effectivePaymentStatus = order.payment?.status ?? order.paymentStatus;
+  const isPaymentInReview =
+    order.paymentStatus !== 'paid' &&
+    order.paymentStatus !== 'refunded' &&
+    isPaymentAwaitingReconciliation(order.payment);
+  const isPaymentBlocked = isPaymentBlockedForRetry(order.payment);
+  const effectivePaymentStatus = order.paymentStatus === 'refunded'
+    ? 'refunded'
+    : order.payment?.status ?? order.paymentStatus;
   const isPaid =
-    order.paymentStatus === 'paid' || order.payment?.status === 'approved';
+    order.paymentStatus !== 'refunded' && !isPaymentInReview &&
+    (order.paymentStatus === 'paid' || order.payment?.status === 'approved');
   const canRetryPayment =
     !isPaid &&
+    !isPaymentBlocked &&
     order.status !== 'cancelled' &&
     order.paymentStatus !== 'refunded' &&
     order.payment?.status !== 'refunded';
-  const paymentNotice = isPaid ? undefined : paymentNoticeLabel(search?.payment);
-  const paymentInstructions = await resolvePaymentInstructions({
+  const paymentNotice = isPaymentInReview
+    ? 'Recebemos uma aprovação do pagamento e estamos verificando o pedido. Não faça um novo pagamento enquanto a verificação estiver em andamento.'
+    : !isPaid && isPaymentBlocked
+      ? 'O pagamento foi estornado ou está em disputa. Este pedido não permite um novo pagamento.'
+      : isPaid ? undefined : paymentNoticeLabel(search?.payment);
+  const paymentInstructions = isPaymentBlocked ? undefined : await resolvePaymentInstructions({
     payment: order.payment,
     storeId: store.id,
   });
-  const paymentContinuationUrl = getPaymentContinuationUrl(order.payment);
-  const paymentPendingTitle = getPaymentPendingTitle(order.payment);
-  const paymentPendingDescription = getPaymentPendingDescription(order.payment);
+  const paymentContinuationUrl = isPaymentBlocked ? undefined : getPaymentContinuationUrl(order.payment);
+  const paymentPendingTitle = isPaymentInReview ? 'Pagamento em verificação' : getPaymentPendingTitle(order.payment);
+  const paymentPendingDescription = isPaymentInReview
+    ? 'Recebemos uma aprovação do pagamento e estamos verificando a confirmação do pedido. Não faça um novo pagamento enquanto a verificação estiver em andamento.'
+    : getPaymentPendingDescription(order.payment);
   const isTicketPayment = paymentInstructions?.method === 'ticket';
   const isAwaitingPaymentConfirmation =
     effectivePaymentStatus === 'created' || effectivePaymentStatus === 'pending';
@@ -455,7 +472,7 @@ export default async function CustomerOrderDetailPage({
           <InfoPanel
             icon={CreditCard}
             title="Pagamento"
-            value={paymentStatusLabel(effectivePaymentStatus)}
+            value={isPaymentInReview ? 'Em verificação' : paymentStatusLabel(effectivePaymentStatus)}
           />
           <InfoPanel
             icon={Truck}

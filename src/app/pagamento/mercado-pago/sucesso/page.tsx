@@ -21,7 +21,7 @@ interface PageProps {
 }
 
 export const metadata = {
-  title: 'Pagamento confirmado',
+  title: 'Retorno do pagamento',
   ...noindexMetadata,
 };
 
@@ -31,8 +31,8 @@ export default async function MercadoPagoSuccessPage({
   const result = searchParams
     ? await processMercadoPagoReturn(searchParams)
     : null;
-  const isApproved = result?.status === 'approved';
-  const isPending = result?.status === 'pending';
+  const isApproved = result?.ok === true && result.status === 'approved';
+  const isPending = result?.ok === true && result.status === 'pending';
   const store = await resolveCurrentStoreFromHeaders();
   const [storefrontOrigin, marketingConfig, order, guestAccess] = await Promise.all([
     getCurrentStorefrontOrigin(store),
@@ -85,21 +85,21 @@ export default async function MercadoPagoSuccessPage({
       )}
       <main className="min-h-screen bg-brand-bg px-4 py-16 text-white">
       <section className="mx-auto flex max-w-lg flex-col items-center gap-5 rounded-[32px] border border-green-accent/20 bg-white/[0.03] p-8 text-center">
-        {isPending ? (
-          <Clock3 className="h-14 w-14 text-yellow-300" />
-        ) : (
+        {isApproved ? (
           <CheckCircle2 className="h-14 w-14 text-green-accent" />
+        ) : (
+          <Clock3 className="h-14 w-14 text-yellow-300" />
         )}
         <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-green-accent">
-          {isPending ? 'Pagamento em análise' : 'Pagamento confirmado'}
+          {isApproved ? 'Pagamento confirmado' : isPending ? 'Pagamento em análise' : 'Pagamento em verificação'}
         </p>
-        <h1 className="text-2xl font-black">Recebemos sua compra</h1>
+        <h1 className="text-2xl font-black">Acompanhe seu pedido</h1>
         <p className="text-sm leading-6 text-brand-muted">
           {isApproved
             ? 'O Mercado Pago confirmou o pagamento e a loja já está preparando o pedido.'
             : isPending
               ? 'O Mercado Pago recebeu o pagamento, mas ainda está concluindo a análise. O pedido permanece salvo.'
-              : 'Recebemos o retorno do Mercado Pago. Se o status ainda não estiver finalizado, o webhook concluirá a atualização.'}
+              : 'Estamos verificando a confirmação do pagamento. Acompanhe seu pedido e não faça um novo pagamento enquanto a verificação estiver em andamento.'}
         </p>
         {result?.orderNumber ? (
           <p className="rounded-full border border-white/10 px-4 py-2 text-xs font-bold text-white">

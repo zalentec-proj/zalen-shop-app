@@ -1,7 +1,12 @@
 import 'server-only';
 
 import { getServerEnv } from '@/lib/env/server';
-import { upsertPaymentTransaction } from '@/modules/payments/payment-transaction.repository';
+import {
+  getLatestPaymentTransactionByOrderId,
+  upsertPaymentTransaction,
+} from '@/modules/payments/payment-transaction.repository';
+import { isPaymentBlockedForRetry } from '@/modules/payments/payment-review';
+import { projectPaymentFinancials, type ProviderTransactionAmounts } from './mercado-pago-financials';
 import { ACTIVE_STORE_ID } from '@/modules/stores/current-store';
 import {
   decryptIntegrationCredentials,
@@ -43,7 +48,7 @@ interface MercadoPagoPreferenceResponse {
   sandbox_init_point?: string;
 }
 
-interface MercadoPagoTransactionDetails {
+interface MercadoPagoTransactionDetails extends ProviderTransactionAmounts {
   external_resource_url?: string;
   payment_method_reference_id?: string;
   verification_code?: string;
@@ -57,6 +62,15 @@ interface MercadoPagoPaymentResponse {
   status_detail?: string;
   external_reference?: string;
   transaction_amount?: number | string;
+  shipping_amount?: unknown;
+  transaction_amount_refunded?: unknown;
+  coupon_amount?: unknown;
+  installments?: unknown;
+  captured?: unknown;
+  refunds?: unknown;
+  charges_details?: unknown;
+  fee_details?: unknown;
+  collector_id?: number | string;
   currency_id?: string;
   live_mode?: boolean;
   metadata?: unknown;
@@ -96,6 +110,7 @@ export class MercadoPagoPaymentLookupError extends Error {
 }
 
 interface MercadoPagoAccessContext {
+  collectorId?: string;
   accessToken: string;
   publicKey?: string;
   environment: MercadoPagoEnvironment;
@@ -423,6 +438,7 @@ export async function getMercadoPagoAccessContext(input: {
     }
 
     return {
+      collectorId: credentials.userId ?? toConnectedAccount(integration.settings)?.userId,
       accessToken: credentials.accessToken,
       publicKey: getPublicKeyFromIntegration({
         integration,
@@ -636,9 +652,20 @@ async function createPaymentOnMercadoPago(input: {
   return (await response.json()) as MercadoPagoPaymentResponse;
 }
 
+async function assertAnotherPaymentAllowed(order: MercadoPagoCheckoutPreferenceInput['order']) {
+  const current = await getLatestPaymentTransactionByOrderId({
+    storeId: order.storeId, orderId: order.id, requirePersistence: true,
+  });
+  if (order.paymentStatus === 'paid' || order.paymentStatus === 'refunded' || order.status === 'cancelled' ||
+      isPaymentBlockedForRetry(current)) {
+    throw new Error('payment_already_approved_review_required');
+  }
+}
+
 export async function createCheckoutPreference(
   input: MercadoPagoCheckoutPreferenceInput
 ): Promise<MercadoPagoCheckoutPreferenceResult> {
+  await assertAnotherPaymentAllowed(input.order);
   const state = await ensureMercadoPagoCheckoutReady(input.order.storeId);
   const accessContext = await getMercadoPagoAccessContext({
     storeId: input.order.storeId,
@@ -778,6 +805,7 @@ export async function createMercadoPagoBrickPayment(input: {
   providerReference?: string;
   environment?: MercadoPagoEnvironment;
 }): Promise<MercadoPagoBrickPaymentResult> {
+  await assertAnotherPaymentAllowed(input.order);
   const accessContext = await getMercadoPagoAccessContext({
     storeId: input.order.storeId,
     environment: input.environment,
@@ -909,36 +937,45 @@ export async function getMercadoPagoPayment(
     throw new MercadoPagoPaymentLookupError(400, 'missing_payment_id');
   }
 
-  const response = await fetch(
-    `https://api.mercadopago.com/v1/payments/${encodeURIComponent(
-      normalizedPaymentId
-    )}`,
-    {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${accessContext.accessToken}`,
-      },
-      cache: 'no-store',
+  let payment: MercadoPagoPaymentResponse;
+  try {
+    const response = await fetch(
+      `https://api.mercadopago.com/v1/payments/${encodeURIComponent(normalizedPaymentId)}`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessContext.accessToken}` },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    if (!response.ok) {
+      throw new MercadoPagoPaymentLookupError(response.status, 'http_error');
     }
-  );
-
-  if (!response.ok) {
-    const reason = await getMercadoPagoErrorReason(response);
-    throw new MercadoPagoPaymentLookupError(response.status, reason);
+    payment = (await response.json()) as MercadoPagoPaymentResponse;
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      throw new MercadoPagoPaymentLookupError(408, 'timeout');
+    }
+    if (error instanceof TypeError) throw new MercadoPagoPaymentLookupError(503, 'network');
+    throw error;
   }
-
-  const payment = (await response.json()) as MercadoPagoPaymentResponse;
 
   if (!payment.id) {
     throw new MercadoPagoPaymentLookupError(502, 'payment_without_id');
   }
 
+  const financial = projectPaymentFinancials(payment, getFirstTransactionDetails(payment.transaction_details));
   return {
     id: String(payment.id),
     status: payment.status,
     statusDetail: payment.status_detail,
     externalReference: payment.external_reference,
-    transactionAmount: toNumber(payment.transaction_amount),
+    transactionAmount: financial.transaction_amount,
+    financial,
+    environment: accessContext.environment,
+    collectorMatches: accessContext.collectorId === undefined
+      ? undefined
+      : String(payment.collector_id) === String(accessContext.collectorId),
     currencyId: payment.currency_id,
     liveMode: payment.live_mode,
     paymentMethodId: payment.payment_method_id,

@@ -24,7 +24,7 @@ export interface UpsertPaymentTransactionInput {
   rawStatusDetail?: string;
   approvedAt?: string;
   processedAt?: string;
-  lastError?: string;
+  lastError?: string | null;
   metadata?: Record<string, unknown>;
 }
 

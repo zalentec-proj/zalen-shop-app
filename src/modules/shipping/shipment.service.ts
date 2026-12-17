@@ -2,6 +2,7 @@ import 'server-only';
 
 import { createHash } from 'node:crypto';
 import { getProductById } from '@/modules/catalog/product.service';
+import { captureOperationalException } from '@/modules/observability/monitoring.service';
 import {
   getShippingOriginFromRepository,
   getShippingQuoteFromRepository,
@@ -18,7 +19,15 @@ import {
   calculateSuperFreteRates,
   hasActiveSuperFreteMethod,
 } from './providers/superfrete';
-import { SUPERFRETE_PROVIDER_KEY } from '@/modules/integrations/superfrete/superfrete.config';
+import {
+  getSuperFreteQuoteConfig,
+  isManualShippingFallbackEnabled,
+  SUPERFRETE_PROVIDER_KEY,
+} from '@/modules/integrations/superfrete/superfrete.config';
+import {
+  isTransientSuperFreteQuoteError,
+  SuperFreteQuoteError,
+} from '@/modules/integrations/superfrete/superfrete.client';
 import type {
   Shipment,
   ShippingMethod,
@@ -78,8 +87,16 @@ export function getShippingItemsHash(items: ShippingQuoteItem[]) {
 
 function getShippingQuoteCacheKey(
   input: ShippingQuoteInput,
-  productFreeShipping: boolean
+  catalog: Awaited<ReturnType<typeof getShippingCatalogState>>,
+  policy: {
+    configuration: Awaited<ReturnType<typeof getShippingCalculationConfiguration>>;
+    useSuperFrete: boolean;
+    allowFallback: boolean;
+  }
 ) {
+  const { origin, methods } = policy.configuration;
+  const superFrete = policy.useSuperFrete ? getSuperFreteQuoteConfig() : undefined;
+
   return createHash('sha256')
     .update(
       JSON.stringify({
@@ -87,13 +104,22 @@ function getShippingQuoteCacheKey(
         itemsHash: getShippingItemsHash(input.items),
         subtotal: roundCurrency(input.subtotal),
         pricingFingerprint: input.pricingFingerprint,
-        productFreeShipping,
+        catalog,
+        origin: origin && [origin.id, origin.updatedAt, origin.status, origin.postalCode],
+        methods: methods.map(({ id, updatedAt, status }) => [id, updatedAt, status]),
+        useSuperFrete: policy.useSuperFrete,
+        allowFallback: policy.allowFallback,
+        superFrete: superFrete && {
+          baseUrl: superFrete.baseUrl,
+          services: superFrete.services,
+          hasToken: Boolean(superFrete.token),
+        },
       })
     )
     .digest('hex');
 }
 
-async function areAllShippableItemsFreeShipping(input: ShippingQuoteInput) {
+async function getShippingCatalogState(input: ShippingQuoteInput) {
   const productIds = Array.from(
     new Set(input.items.map((item) => item.productId))
   );
@@ -109,11 +135,17 @@ async function areAllShippableItemsFreeShipping(input: ShippingQuoteInput) {
     (product): product is NonNullable<typeof product> =>
       Boolean(product?.requiresShipping)
   );
+  const productsById = new Map(productIds.map((id, index) => [id, products[index]]));
 
-  return (
-    shippableProducts.length > 0 &&
-    shippableProducts.every((product) => product.freeShipping)
-  );
+  return {
+    productFreeShipping: shippableProducts.length > 0 &&
+      shippableProducts.every((product) => product.freeShipping),
+    physicalItems: normalizeItems(input.items).map(({ productId, variantId }) => {
+      const product = productsById.get(productId);
+      const variant = product?.variants.find(({ id }) => id === variantId);
+      return [product?.requiresShipping, variant?.height, variant?.width, variant?.depth, variant?.weight];
+    }),
+  };
 }
 
 function applyProductFreeShipping(
@@ -218,65 +250,36 @@ async function getShippingCalculationConfiguration(storeId: string) {
   };
 }
 
-async function calculateNativeRates(input: ShippingQuoteInput) {
-  const configuration = await getShippingCalculationConfiguration(input.storeId);
-
-  return calculateNativeRatesFromConfiguration({
-    quote: input,
-    ...configuration,
-  });
-}
-
 async function calculateShippingRates(
   input: ShippingQuoteInput,
-  options: { requiredProviderKey?: string } = {}
+  configuration: Awaited<ReturnType<typeof getShippingCalculationConfiguration>>,
+  options: { useSuperFrete: boolean; allowFallback: boolean }
 ) {
-  const configuration = await getShippingCalculationConfiguration(input.storeId);
-  const hasSuperFrete = hasActiveSuperFreteMethod(configuration.methods);
-  const nativeRates = calculateNativeRatesFromConfiguration({
-    quote: input,
-    ...configuration,
-  });
-
-  if (!hasSuperFrete) {
-    return nativeRates;
+  if (!options.useSuperFrete) {
+    return calculateNativeRatesFromConfiguration({ quote: input, ...configuration });
   }
 
   try {
-    const superFreteRates = await calculateSuperFreteRates({
-      quote: input,
-      ...configuration,
-    });
-
-    if (superFreteRates.length > 0) {
-      return superFreteRates;
-    }
+    return await calculateSuperFreteRates({ quote: input, ...configuration });
   } catch (error) {
-    const errorCode = error instanceof Error ? error.message : '';
+    if (error instanceof SuperFreteQuoteError) {
+      const details = [error.code, error.status, ...error.fields].filter(Boolean);
+      captureOperationalException({
+        error: new Error(details.join(' ')),
+        area: 'shipping',
+        storeId: input.storeId,
+        code: error.code,
+      });
+    }
 
-    // Invalid physical data is a catalog problem, not a carrier outage. Never
-    // hide it behind a fixed-rate fallback, otherwise checkout charges a value
-    // that cannot be honoured when the label is generated.
-    if (
-      errorCode === 'shipping_product_dimensions_missing' ||
-      errorCode === 'shipping_product_dimensions_invalid' ||
-      errorCode === 'shipping_product_out_of_limits'
-    ) {
+    if (!options.allowFallback || !isTransientSuperFreteQuoteError(error)) {
       throw error;
     }
 
-    if (options.requiredProviderKey === SUPERFRETE_PROVIDER_KEY) {
-      throw error;
-    }
-
-    if (nativeRates.length === 0) {
-      throw error;
-    }
+    const nativeRates = calculateNativeRatesFromConfiguration({ quote: input, ...configuration });
+    if (nativeRates.length === 0) throw error;
+    return nativeRates;
   }
-
-  // The external quote is preferred, but an active native option must keep
-  // checkout available when the carrier has no coverage or is unavailable.
-  return nativeRates;
 }
 
 async function getCachedShippingRates(
@@ -292,8 +295,7 @@ async function getCachedShippingRates(
 
 async function quoteAndPersistShippingRates(input: {
   quote: ShippingQuoteInput;
-  calculate: (quote: ShippingQuoteInput) => Promise<ShippingRate[]>;
-  productFreeShipping: boolean;
+  nativeOnly?: boolean;
   bypassCache?: boolean;
 }) {
   const destinationPostalCode = onlyDigits(input.quote.destinationPostalCode);
@@ -301,21 +303,28 @@ async function quoteAndPersistShippingRates(input: {
     ...input.quote,
     destinationPostalCode,
   };
-  const cacheKey = getShippingQuoteCacheKey(
-    normalizedQuote,
-    input.productFreeShipping
-  );
+  const [catalog, configuration] = await Promise.all([
+    getShippingCatalogState(normalizedQuote),
+    getShippingCalculationConfiguration(normalizedQuote.storeId),
+  ]);
+  const useSuperFrete = !input.nativeOnly && hasActiveSuperFreteMethod(configuration.methods);
+  const allowFallback = useSuperFrete && isManualShippingFallbackEnabled();
+  const policy = { useSuperFrete, allowFallback };
+  const cacheKey = getShippingQuoteCacheKey(normalizedQuote, catalog, { configuration, ...policy });
   const cachedRates = input.bypassCache
     ? []
     : await getCachedShippingRates(normalizedQuote, cacheKey);
 
-  if (cachedRates.length > 0) {
+  // Recompute a contingency quote so a recovered provider can supply its rates.
+  if (cachedRates.length > 0 && (!useSuperFrete || cachedRates.every(
+    (rate) => rate.kind === 'external' && rate.providerKey === SUPERFRETE_PROVIDER_KEY
+  ))) {
     return cachedRates;
   }
 
   const rates = applyProductFreeShipping(
-    await input.calculate(normalizedQuote),
-    input.productFreeShipping
+    await calculateShippingRates(normalizedQuote, configuration, policy),
+    catalog.productFreeShipping
   );
 
   if (rates.length === 0) {
@@ -364,12 +373,9 @@ export async function quoteNativeShipping(
   input: ShippingQuoteInput,
   options: { bypassCache?: boolean } = {}
 ): Promise<ShippingRate[]> {
-  const productFreeShipping = await areAllShippableItemsFreeShipping(input);
-
   return quoteAndPersistShippingRates({
     quote: input,
-    calculate: calculateNativeRates,
-    productFreeShipping,
+    nativeOnly: true,
     bypassCache: options.bypassCache,
   });
 }
@@ -378,12 +384,8 @@ export async function quoteShipping(
   input: ShippingQuoteInput,
   options: { bypassCache?: boolean } = {}
 ): Promise<ShippingRate[]> {
-  const productFreeShipping = await areAllShippableItemsFreeShipping(input);
-
   return quoteAndPersistShippingRates({
     quote: input,
-    calculate: calculateShippingRates,
-    productFreeShipping,
     bypassCache: options.bypassCache,
   });
 }
@@ -431,14 +433,17 @@ export async function validateShippingQuoteForCheckout(input: {
     destinationPostalCode: input.destinationPostalCode,
     items: input.items,
   };
-  const productFreeShipping = await areAllShippableItemsFreeShipping(
-    currentQuoteInput
-  );
+  const [catalog, configuration] = await Promise.all([
+    getShippingCatalogState(currentQuoteInput),
+    getShippingCalculationConfiguration(input.storeId),
+  ]);
   const currentRates = applyProductFreeShipping(
-    await calculateShippingRates(currentQuoteInput, {
-      requiredProviderKey: quote.providerKey,
+    await calculateShippingRates(currentQuoteInput, configuration, {
+      useSuperFrete: hasActiveSuperFreteMethod(configuration.methods),
+      allowFallback: quote.providerKey !== SUPERFRETE_PROVIDER_KEY &&
+        isManualShippingFallbackEnabled(),
     }),
-    productFreeShipping
+    catalog.productFreeShipping
   );
   const matchingRate = currentRates.find(
     (rate) =>
