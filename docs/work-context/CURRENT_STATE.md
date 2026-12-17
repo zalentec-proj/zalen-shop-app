@@ -4,44 +4,54 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
-## Indisponibilidade atual — DNS (17/12/2026)
+## Acesso restaurado — DNS (17/12/2026)
 
-- Objetivo: verificar o site fora do ar. Confirmado NXDOMAIN público para
+- Objetivo: verificar o site fora do ar e, após aprovação, restaurar o acesso
+  do cliente ao painel da Brasil Drones. O diagnóstico confirmou NXDOMAIN para
   `app.zalenshop.com.br`, `brasil-drones.zalenshop.com.br` e
-  `editora-rochedo.zalenshop.com.br`; falha ocorre antes da aplicação.
-- Zona usa `aurora.dns-parking.com` / `nebula.dns-parking.com`. Vercel sinaliza
-  DNS incorreto, sem A/CNAME nesses hosts; `app` segue vinculado/verificado.
+  `editora-rochedo.zalenshop.com.br`; a falha ocorria antes da aplicação.
+- Zona usa `aurora.dns-parking.com` / `nebula.dns-parking.com`. Vercel antes
+  sinalizava DNS incorreto; agora `app` e `brasil-drones` estão sem esse alerta.
   Depois de abrir a conta correta no Chrome, o histórico confirmou redefinição
   da zona em **14/12**, snapshot `204622751`, removendo os apontamentos.
   Não atribuir a uma pessoa específica: o painel informa somente a conta.
 - `https://brasildroneseparts.com.br` redireciona ao `www`, que retornou HTTP
-  200 e HTML da vitrine com produtos. Não testados checkout/pagamentos/login.
+  200 e HTML da vitrine com produtos. Não testados checkout/pagamentos.
 - Supabase `zalen.shop` / `xtwobxfepsdfjrtducqb` está `ACTIVE_HEALTHY` e o
   health sem API key respondeu 401, não o 402 generalizado de novembro.
   Não tratar o antigo excesso de egress como causa confirmada de hoje.
 - Acesso: connector Hostinger recebeu 403 `DNS:4002`, mas o usuário abriu a
   sessão correta no navegador e a leitura da zona funcionou. Captura do usuário
   confirmou cliente tentando acessar `app.zalenshop.com.br/login`.
-- Preparados, sem publicar: CNAME `app` →
+- **Publicados após autorização explícita**: CNAME `app` →
   `f5b70cdd052111de.vercel-dns-017.com`, A `brasil-drones` → `76.76.21.21`
-  e A `*` → `76.76.21.21`, TTL 300. Existiam antes da redefinição.
-- Bloqueio atual: revisão automática recusou a publicação por falta de
-  autorização explícita desses registros DNS em produção. Pergunta específica
-  enviada ao usuário; aguardar sim antes de clicar. Nada publicado.
-- Próximo passo: após aprovação, conferir os três formulários/validações
-  (botão traduzido ainda dizia “Adicionar 2 registros”), publicar o autorizado,
-  ler tabela e testar DNS/HTTPS/login/painel da loja. Não promover código,
-  redefinir zona ou trocar nameservers. Aba do Chrome marcada como handoff.
+  e A `*` → `76.76.21.21`, TTL 300. Existiam antes da redefinição. Criados
+  individualmente e relidos após reload; cinco registros na zona. Não repetir.
+- A aprovação resolveu o primeiro bloqueio da revisão. O formulário agrupado
+  tinha contagem visual inconsistente e não foi submetido; recarregar/usar um
+  registro por vez eliminou a ambiguidade. Nenhum bloqueio de publicação resta.
+- Validação: DNS público dos três hosts correto; Vercel `misconfigured=false`
+  para app/Brasil; login anônimo HTTPS 200; admin anônimo HTTPS 307 para o login
+  central com destino da Brasil preservado. Sessão global já aberta carregou
+  o painel real (685 produtos/16 pedidos/12 clientes), sem ação comercial.
+  Editora Rochedo pública também retornou HTTPS 200 pelo wildcard restaurado.
+- Conta do cliente da captura: Auth com e-mail confirmado, sem bloqueio e
+  vínculo `store_admin` da Brasil Drones ativa, somente leitura. Não foi testada
+  sua senha nem criada sessão em nome dele. Ele pode repetir o login atual.
+- Próximo passo: cliente confirmar entrada com suas credenciais; caso haja
+  mensagem de erro, investigar esse sintoma. Não pedir/alterar senha sem escopo
+  próprio. Evidência `/private/tmp/brasil-drones-painel-restaurado-2026-12-17.jpg`.
+  Abas Hostinger e painel marcadas como resultado; não encerrar a sessão global.
 - O reset também removeu DKIM, SPF/MX `send` e DMARC; correção de e-mail ainda
-  não executada. Zona atual só tem `@` e `www`, ambos preservados.
+  não executada. `@`, `www` e os nameservers foram preservados.
 - Relatório: `docs/work-context/SITE_AVAILABILITY_2026-12-17.md`.
 - Remoto conferido: `origin/refactor/migrate-to-next` avançou para `f137321`
   (cache/cron de 11/12); handoff dessa revisão ainda descreve promoção e
   migration pendentes. Não publicar nem reaplicar por inferência. Esta branch
   de diagnóstico permanece `codex/platform-store-customization`.
-- Somente documentação nesta sessão; sem fix, DNS, deploy ou migration.
-  Validação: DNS público + inspeção Vercel + HTTPS da Brasil Drones + estado
-  Supabase. Os valores/alertas de consumo abaixo são históricos de novembro.
+- Alteração cloud limitada aos três registros DNS aprovados. Sem deploy,
+  migration, dado, job, papel ou credencial alterados. Código local sem mudança;
+  somente relatório/handoff versionados. Valores de consumo abaixo são históricos.
 
 ## Snapshot de 09/11/2026 (histórico)
 
