@@ -21,6 +21,12 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 - Causa: lookup descarta `shipping_amount` e compara apenas 275 com
   `orders.total=324.9`. Persiste `payment_amount_mismatch`, sem `paid/confirmed`
   e sem efeitos de aprovação ERP/marketing/e-mail/WhatsApp. Estado ainda pendente.
+- Origem do frete conferida no follow-up: **frete fixo da loja**, método e
+  cotação `fixed/fixed-standard`, nome Entrega Brasil Drones, preço configurado
+  e cotado 49.9, provider nulo. Não foi cotação SuperFrete. Zero registros de
+  envio/etiqueta para esse pedido. O valor foi cobrado via Mercado Pago, sem
+  compra automática de postagem. Integração SuperFrete da Zalen é quote-only;
+  não foi consultada eventual compra operacional fora da plataforma.
 - **Webhook chegou às 08:55:19 BRT**, gravado como erro de valor; retorno
   também processou às 08:55:26. Notificação/retornos da preferência apontam
   `www.brasildroneseparts.com.br`, já funcional. Não culpar o DNS por este caso.

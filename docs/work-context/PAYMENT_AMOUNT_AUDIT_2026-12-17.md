@@ -38,7 +38,33 @@ nem cobrança de comissão de marketplace nessa operação.
 
 O pedido comercial do provedor está `paid/closed`. O único pagamento nele
 informa `transaction_amount=275`, `shipping_cost=49.9` e
-`total_paid_amount=324.9`. Os campos gerais `total_amount` e `paid_amount`+dessa ordem comercial são 275: também não substituem o total com frete.
+`total_paid_amount=324.9`. Os campos gerais `total_amount` e `paid_amount`
+dessa ordem comercial são 275: também não substituem o total com frete.
+
+## Origem do frete e SuperFrete — conferência adicional
+
+O cruzamento do pedido com sua cotação salva e seu método de entrega confirma
+que **os R$ 49,90 são frete fixo da loja, não uma cotação da SuperFrete**:
+
+- Método e cotação: `kind=fixed`, serviço `fixed-standard`, nome
+  **Entrega Brasil Drones**.
+- Preço configurado no método: 49.9; preço no snapshot da cotação: 49.9;
+  frete do pedido: 49.9.
+- `provider_key` nulo no pedido, na cotação e no método.
+- Zero registros de envio e zero registros de etiqueta para esse pedido na Zalen.
+
+Esse preço fixo foi efetivamente cobrado do comprador no pagamento Mercado
+Pago. Não foi um cálculo sem cobrança. Também não significa pagamento de
+postagem à SuperFrete ou compra automática de etiqueta.
+
+A integração SuperFrete implementada na Zalen é **somente cotação** pelo
+`POST /api/v0/calculator`; não inclui carrinho de frete, geração/pagamento de
+etiqueta ou impressão. Neste pedido nem o preço selecionado veio dela.
+A contratação da postagem permanece uma operação separada no Bling/SuperFrete.
+Não foi consultada eventual compra feita fora da Zalen nesses serviços.
+Fontes locais: `docs/integrations/superfrete-research.md`,
+`src/modules/integrations/superfrete/superfrete.client.ts` e os registros de
+`shipping_quotes`, `shipping_methods` e `shipments`, filtrados por loja/pedido.
 
 ## Identidade, método e limites
 

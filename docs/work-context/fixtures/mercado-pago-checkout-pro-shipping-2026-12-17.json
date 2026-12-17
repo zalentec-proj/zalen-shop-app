@@ -2,6 +2,12 @@
   "purpose": "Financial contract observed through read-only production integration; identifiers and personal data omitted",
   "observed_on": "2026-12-17",
   "order": { "subtotal": 275, "shipping_total": 49.9, "discount_total": 0, "total": 324.9 },
+  "selected_shipping": {
+    "method_kind": "fixed", "quote_kind": "fixed", "service_code": "fixed-standard",
+    "service_name": "Entrega Brasil Drones", "provider_key": null,
+    "configured_price": 49.9, "quoted_price": 49.9,
+    "shipment_records": 0, "label_records": 0
+  },
   "payment": {
     "status": "approved",
     "status_detail": "accredited",
