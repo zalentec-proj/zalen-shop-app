@@ -411,9 +411,57 @@ Mapeamento inicial implementado:
 | `refunded` | marcar `payment_status = refunded` |
 | desconhecido | registrar transação como `error`, sem alterar pedido |
 
-Antes de marcar `approved`, a Zalen compara `transaction_amount` com `orders.total`
-em centavos. Divergência registra `payment_amount_mismatch` e não marca o pedido
-como pago.
+Antes de marcar `approved`, a implementação atual compara `transaction_amount`
+com `orders.total` em centavos. Divergência registra `payment_amount_mismatch`
+e não marca o pedido como pago. **Essa regra apresentou falha com frete
+separado no Checkout Pro, confirmada em 17/12/2026; ainda não corrigida.**
+
+### Contrato financeiro observado em produção — 17/12/2026
+
+A auditoria pela integração confirmou, para o mesmo pagamento e com identidade
+de loja/pedido/recebedor cruzada, `transaction_amount=275`, `shipping_amount=49.9`,
+`transaction_details.total_paid_amount=324.9`, `net_received_amount=309.96`,
+`approved/accredited`, capturado, uma parcela, sem cupom/devolução. A preferência
+continha `shipments.cost=49.9`, `mode=not_specified`, `free_shipping=false`.
+O frete foi cobrado e o erro está na projeção/conciliação da Zalen, que
+descarta o frete do GET e compara 275 com 324.9.
+
+`charges_details` identifica 8.09 `mercadopago_fee` e 6.85 `financed_advance_fee`,
+ambos do `collector`, explicando o líquido. `fee_details` traz só a primeira
+tarifa, também repetida em `charges_details`: não somar as duas listas nem
+deduzir novamente o componente `shipping`. Não afirmar configuração contratual
+de antecipação com base apenas no nome do encargo.
+
+A ordem comercial legada informa `paid/closed` e frete 49.9. Seus campos
+gerais `total_amount` e `paid_amount` são 275, enquanto o pagamento vinculado
+tem `total_paid_amount=324.9` e `shipping_cost=49.9`. Não usar um campo
+isolado da ordem comercial como total integral. A busca por referência exata
+retornou um único pagamento conhecido/aprovado, sem duplicidade nessa referência.
+
+Correção necessária: preservar os componentes opcionais do GET, validar
+composição comercial e identidade sem somar frete duas vezes, sem usar líquido
+como total e sem aceitar subtotal por tolerância. Brick direto já envia total
+com frete; preservar essa proteção. Juros, cupons, captura e devoluções exigem
+tratamento explícito. Não usar `checkout_mode` agregado para identificar
+modalidade financeira: uma preferência também pode inicializar o Brick.
+
+Fonte oficial de frete:
+https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/additional-settings/shipping-cost.
+GETs consultados: `/v1/payments/{id}`, `/merchant_orders/{id}`,
+`/checkout/preferences/{id}` e `/v1/payments/search?external_reference=...`.
+Referências oficiais:
+https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/get-payment/get,
+https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/merchant-orders/get-merchant-order/get,
+https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/get-preference/get,
+https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/search-payments/get
+e tipos opcionais do SDK oficial:
+https://github.com/mercadopago/sdk-nodejs/blob/master/src/clients/payment/commonTypes.ts.
+
+Segurança: somente GET dentro do ambiente protegido de produção, sem exportar
+credenciais Sensitive, refresh ou serviço de conciliação mutável. Sem dados
+pessoais/IDs de transação/payload bruto versionados. Relatório e matriz de
+testes em `docs/work-context/PAYMENT_AMOUNT_AUDIT_2026-12-17.md`; fixture
+financeira mínima em `docs/work-context/fixtures/`.
 
 ## Retorno + webhook
 

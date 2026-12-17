@@ -4,28 +4,59 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
-## Valores do pedido e conciliação (17/12/2026)
+## Auditoria financeira concluída pela integração (17/12/2026)
 
-- Objetivo atual: explicar valores diferentes nas capturas do painel e Mercado
-  Pago. Usuário não tem acesso à conta do lojista. Somente diagnóstico; não
-  autorizou mudança financeira, nova cobrança ou baixa manual do pedido.
-- Confirmado no banco: produtos R$ 275,00 + frete R$ 49,90, sem desconto,
-  total R$ 324,90. A captura informa recebido R$ 309,96, diferença R$ 14,94
-  compatível com deduções, mas tipo/percentual de taxa não confirmados.
-  Não afirmar falta de cobrança de frete nem recebido de somente R$ 275,00.
-- Pagamento local: Checkout Pro/produção, raw aprovado/accredited, amount 275,
-  status error `payment_amount_mismatch`; pedido permanece pending. A regra
-  compara transaction_amount diretamente com order.total e explica a pendência.
-- Código Checkout Pro separa frete em shipments.cost; o lookup não preserva
-  os campos de frete/líquido/taxas. Antes de ajustar a regra, consultar o
-  retorno completo autenticado do provedor e manter todas as demais validações.
-- Limites: consulta financeira completa indisponível no ambiente local;
-  sessão Mercado Pago aberta não encontrou essa transação. Não foram
-  alterados estado, saldo, ERP, credenciais, cobranças ou pagamentos.
-- Relatório sem dados pessoais: `docs/work-context/PAYMENT_AMOUNT_AUDIT_2026-12-17.md`.
-- Próximo passo técnico: confirmar campos financeiros no backend autorizado e
-  então propor correção testada. A explicação anterior foi esclarecida: há
-  divergência de conciliação, sem comprovação de frete não cobrado.
+- Objetivo: auditoria detalhada de frete cobrado, pendência e prevenção de
+  recorrência. Usuário não tem acesso bancário do lojista; não pedir esse acesso.
+- **Comprovado no Mercado Pago**: produtos 275 + frete 49.9, total pago 324.9,
+  líquido 309.96. `charges_details`: 8.09 `mercadopago_fee` + 6.85
+  `financed_advance_fee`, ambos do recebedor. Diferença 14.94 explicada.
+  Não foi auditado o contrato comercial de antecipação, nem saque bancário.
+- Pagamento `approved/accredited`, capturado, BRL, produção, uma parcela,
+  sem cupom/estorno. Identidades da loja/pedido/recebedor/preferência e ordem
+  comercial compatíveis. Preferência: frete 49.9, não grátis, dois itens,
+  comissão de marketplace zero. Consulta por referência: **um único pagamento**
+  conhecido e aprovado, página completa; não foi encontrada duplicidade nessa
+  referência. Fixture sanitizada em `docs/work-context/fixtures/`.
+- Causa: lookup descarta `shipping_amount` e compara apenas 275 com
+  `orders.total=324.9`. Persiste `payment_amount_mismatch`, sem `paid/confirmed`
+  e sem efeitos de aprovação ERP/marketing/e-mail/WhatsApp. Estado ainda pendente.
+- **Webhook chegou às 08:55:19 BRT**, gravado como erro de valor; retorno
+  também processou às 08:55:26. Notificação/retornos da preferência apontam
+  `www.brasildroneseparts.com.br`, já funcional. Não culpar o DNS por este caso.
+- Recuperação: cron */10 seleciona só `payment_attempts` recentes pendentes;
+  Pro usa `checkout_attempts/payment_transactions` e este tem zero
+  `payment_attempts`. 144 execuções SQL/24h sem erro não provam requests HTTP
+  nem conciliação. Divergência por webhook responde 200. Job registra origem
+  incorreta `webhook`. Entre 16 transações atuais: 1 mismatch, 5 approved,
+  10 cancelled; não é ledger de todas as tentativas históricas.
+- Riscos: novas tentativas podem ser oferecidas mesmo com aprovação bruta
+  não conciliada; selo de sucesso pode enganar; histórico por pedido sobrescreve
+  tentativa/origem, pode manter `last_error`; parcial/refund e eventos de outras
+  tentativas exigem transições seguras. Não afirmar duplicidade observada.
+- Método: GETs somente, dentro do build protegido de produção Vercel; variáveis
+  Sensitive não foram extraídas para local. Sem refresh de token. Dois builds
+  diagnósticos com `--skip-domain`, encerrados intencionalmente com exit 1 após
+  relatório sanitizado, sem artefato publicável. Aliases preservados.
+  Esses builds ERROR esperados não representam quebra nova do site.
+- Produção atual conferida: `f1373218ac3e1d480d8c99f81dce0eb4eaccfaaa`,
+  `dpl_6jyhZmkJXgS365UPCGXvq634kvfF`, READY, de 11/12. Este dado substitui a
+  última referência de produção conhecida de outubro nos snapshots abaixo.
+  Diff dos módulos de pagamentos entre `37f4aea` e `f137321` vazio.
+- Nenhuma mudança em dado financeiro, pedido, ERP, mensagens, saldo, credencial,
+  conta ou domínio nesta auditoria. Nenhuma correção funcional publicada.
+  Somente relatório, fixture sem identidades e pesquisa técnica versionados.
+- Validação: 15 testes existentes do conector/conciliação passaram; não cobrem
+  o cenário de frete separado. Fixture financeira conferida em centavos.
+  Alertas críticos Supabase: zero, checks security/performance/health completos.
+- Relatório com evidências, sequência de correção e critérios de teste:
+  `docs/work-context/PAYMENT_AMOUNT_AUDIT_2026-12-17.md`.
+- Próximo passo exato: preparar correção a partir de `f137321` preservando cache
+  e cron de dezembro: projetar composição financeira completa no lookup,
+  validar Pro sem relaxar Brick; bloquear nova cobrança na revisão; corrigir
+  recuperação Pro e transições por tentativa. Executar os testes de aceitação
+  do relatório. Publicar e reprocessar só no escopo autorizado, pois a
+  reconciliação real pode acionar ERP e notificações. Não forçar paid por SQL.
 
 ## Acesso restaurado — DNS (17/12/2026)
 

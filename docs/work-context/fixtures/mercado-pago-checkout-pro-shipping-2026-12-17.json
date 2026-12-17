@@ -1,0 +1,36 @@
+{
+  "purpose": "Financial contract observed through read-only production integration; identifiers and personal data omitted",
+  "observed_on": "2026-12-17",
+  "order": { "subtotal": 275, "shipping_total": 49.9, "discount_total": 0, "total": 324.9 },
+  "payment": {
+    "status": "approved",
+    "status_detail": "accredited",
+    "captured": true,
+    "live_mode": true,
+    "currency_id": "BRL",
+    "transaction_amount": 275,
+    "shipping_amount": 49.9,
+    "transaction_amount_refunded": 0,
+    "coupon_amount": 0,
+    "installments": 1,
+    "transaction_details": { "total_paid_amount": 324.9, "net_received_amount": 309.96, "installment_amount": 324.9, "overpaid_amount": 0 },
+    "fee_details": [ { "type": "mercadopago_fee", "amount": 8.09, "fee_payer": "collector" } ],
+    "charges_details": [
+      { "type": "shipping", "name": "shipping_not_specified", "accounts": { "from": "payer", "to": "mp" }, "amounts": { "original": 49.9, "refunded": 0 } },
+      { "type": "fee", "name": "financed_advance_fee", "accounts": { "from": "collector", "to": "mp" }, "amounts": { "original": 6.85, "refunded": 0 } },
+      { "type": "fee", "name": "mercadopago_fee", "accounts": { "from": "collector", "to": "mp" }, "amounts": { "original": 8.09, "refunded": 0 } }
+    ],
+    "refund_count": 0
+  },
+  "merchant_order": {
+    "order_status": "paid", "status": "closed", "payment_count": 1,
+    "total_amount": 275, "paid_amount": 275, "shipping_cost": 49.9, "refunded_amount": 0,
+    "matching_payment": { "transaction_amount": 275, "total_paid_amount": 324.9, "shipping_cost": 49.9, "amount_refunded": 0, "status": "approved" }
+  },
+  "payment_search": { "total": 1, "returned": 1, "complete": true, "known_payment_present": true, "approved_count": 1 },
+  "preference": {
+    "items_total": 275, "item_count": 2,
+    "shipments": { "cost": 49.9, "mode": "not_specified", "free_shipping": false },
+    "marketplace_fee": 0
+  }
+}
