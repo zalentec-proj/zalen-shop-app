@@ -11,19 +11,29 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
   `editora-rochedo.zalenshop.com.br`; falha ocorre antes da aplicação.
 - Zona usa `aurora.dns-parking.com` / `nebula.dns-parking.com`. Vercel sinaliza
   DNS incorreto, sem A/CNAME nesses hosts; `app` segue vinculado/verificado.
-  Não há evidência de autoria ou momento da alteração dos registros.
+  Depois de abrir a conta correta no Chrome, o histórico confirmou redefinição
+  da zona em **14/12**, snapshot `204622751`, removendo os apontamentos.
+  Não atribuir a uma pessoa específica: o painel informa somente a conta.
 - `https://brasildroneseparts.com.br` redireciona ao `www`, que retornou HTTP
   200 e HTML da vitrine com produtos. Não testados checkout/pagamentos/login.
 - Supabase `zalen.shop` / `xtwobxfepsdfjrtducqb` está `ACTIVE_HEALTHY` e o
   health sem API key respondeu 401, não o 402 generalizado de novembro.
   Não tratar o antigo excesso de egress como causa confirmada de hoje.
-- Bloqueio para correção: connector Hostinger não acessa esta zona; recebeu
-  HTTP 403 `DNS:4002` (domínio não pertence à conta conectada). Precisa da
-  conta Hostinger que controla efetivamente o domínio. Nada alterado em cloud.
-- Próximo passo: confirmar a URL/sintoma com o usuário; acessar a zona correta,
-  ler registros/snapshot e preparar restauração dos hosts com valores atuais
-  da Vercel. Preservar e-mail/validações e validar aliases/TLS, especialmente
-  a Rochedo atendida via wildcard. Obter autorização para a mudança concreta.
+- Acesso: connector Hostinger recebeu 403 `DNS:4002`, mas o usuário abriu a
+  sessão correta no navegador e a leitura da zona funcionou. Captura do usuário
+  confirmou cliente tentando acessar `app.zalenshop.com.br/login`.
+- Preparados, sem publicar: CNAME `app` →
+  `f5b70cdd052111de.vercel-dns-017.com`, A `brasil-drones` → `76.76.21.21`
+  e A `*` → `76.76.21.21`, TTL 300. Existiam antes da redefinição.
+- Bloqueio atual: revisão automática recusou a publicação por falta de
+  autorização explícita desses registros DNS em produção. Pergunta específica
+  enviada ao usuário; aguardar sim antes de clicar. Nada publicado.
+- Próximo passo: após aprovação, conferir os três formulários/validações
+  (botão traduzido ainda dizia “Adicionar 2 registros”), publicar o autorizado,
+  ler tabela e testar DNS/HTTPS/login/painel da loja. Não promover código,
+  redefinir zona ou trocar nameservers. Aba do Chrome marcada como handoff.
+- O reset também removeu DKIM, SPF/MX `send` e DMARC; correção de e-mail ainda
+  não executada. Zona atual só tem `@` e `www`, ambos preservados.
 - Relatório: `docs/work-context/SITE_AVAILABILITY_2026-12-17.md`.
 - Remoto conferido: `origin/refactor/migrate-to-next` avançou para `f137321`
   (cache/cron de 11/12); handoff dessa revisão ainda descreve promoção e

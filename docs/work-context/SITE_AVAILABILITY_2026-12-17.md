@@ -2,9 +2,10 @@
 
 ## Objetivo e conclusão
 
-Pedido: verificar por que o site não está funcionando. O usuário ainda não
-indicou a URL exata; foram conferidos o login central, os subdomínios das duas
-lojas e o domínio comercial da Brasil Drones.
+Pedido: verificar por que o site não está funcionando. Na continuação, o
+usuário confirmou por captura da conversa do cliente que o acesso afetado é
+`https://app.zalenshop.com.br/login`, para o cliente entrar no painel da loja.
+Foram conferidos também os subdomínios das duas lojas e o domínio comercial.
 
 **Falha confirmada de DNS nos subdomínios de `zalenshop.com.br`.** Os endereços
 não resolvem publicamente, antes de qualquer conexão HTTPS ou execução do app.
@@ -40,9 +41,28 @@ Zona autoritativa observada:
 - CNAME recomendado atualmente pela Vercel para os três hosts:
   `f5b70cdd052111de.vercel-dns-017.com.`. Consultar novamente antes de aplicar.
 
-Não há histórico de zona acessível nesta sessão para afirmar quem alterou
-os registros/nameservers ou quando isso ocorreu. O serial SOA observado
-não prova a causa ou a autoria de uma alteração.
+Na continuação, o usuário abriu no Chrome a conta correta da Hostinger.
+A zona completa contém somente CNAME `www` para `zalenshop.com.br` (TTL 300)
+e A `@` para `2.57.91.91` (TTL 50); nenhum registro de e-mail está presente.
+O histórico mostra **redefinição da zona em 14/12/2026**, snapshot
+`204622751`, resumida como dois registros adicionados e nove removidos.
+A comparação detalhada mostra duas modificações (`@` e `www`) e sete
+remoções, incluindo os apontamentos de `app`, `brasil-drones` e `*`.
+O painel atribui a ação à própria conta; não identifica qual pessoa operou.
+Não afirmar que a redefinição ocorreu em 17/12 nem atribuir autoria pessoal.
+
+Apontamentos anteriores confirmados no histórico:
+
+| Tipo | Nome | Destino anterior | TTL anterior |
+| --- | --- | --- | ---: |
+| CNAME | `app` | `f5b70cdd052111de.vercel-dns-017.com` | 14400 |
+| A | `brasil-drones` | `76.76.21.21` | 60 |
+| A | `*` | `76.76.21.21` | 60 |
+
+Também foram removidos TXT `resend._domainkey`, TXT/MX `send` e TXT `_dmarc`.
+Isso pode afetar e-mails transacionais. Nenhum desses registros foi recriado
+nesta etapa; não copiar chaves ou valores para este handoff. Antes de corrigir
+o envio, conferir o provedor e os valores vigentes.
 
 ## Aplicação e banco
 
@@ -60,29 +80,43 @@ não prova a causa ou a autoria de uma alteração.
   promoção/migration como próximos passos. Não inferir publicação/aplicação
   pelo fato de o commit existir na branch; conferir cloud separadamente.
 
-## Bloqueio de acesso e próximo passo
+## Acesso obtido e publicação aguardando autorização
 
 O connector Hostinger disponível recusou a leitura da zona com HTTP 403 e
 `[DNS:4002] Customer does not own zalenshop.com.br domain`. Não é ausência de
 registro do domínio nem prova de perda de propriedade: esta conexão não tem
-acesso à zona. Nenhuma tentativa de contornar a autorização foi realizada.
+acesso à zona. O usuário então disponibilizou a sessão correta no navegador;
+a leitura pela UI funcionou. Nenhuma credencial foi copiada entre ferramentas.
+
+No Chrome, ficaram **três registros preenchidos, não publicados**, mantendo
+`@`, `www`, nameservers e demais configurações atuais:
+
+1. CNAME `app` → `f5b70cdd052111de.vercel-dns-017.com`, TTL 300.
+2. A `brasil-drones` → `76.76.21.21`, TTL 300.
+3. A `*` → `76.76.21.21`, TTL 300.
+
+Os destinos constavam antes da redefinição e seguem entre as recomendações
+atuais da Vercel. A revisão automática recusou o clique de publicar por
+falta de autorização explícita para esses registros DNS em produção.
+Foi solicitada aprovação específica ao usuário. Não repetir o clique ou
+usar outra ferramenta para contornar a rejeição antes de receber o sim.
+
+Evidência temporária: `/private/tmp/zalen-shop-dns-preparado-2026-12-17.jpg`.
+Aba do usuário `2036594199`, Chrome `3`, em
+`https://hpanel.hostinger.com/domain/zalenshop.com.br/dns?tab=dns_records`,
+marcada como handoff. Três formulários preenchidos; o texto traduzido do
+botão ainda dizia “Adicionar 2 registros”. Antes de publicar após aprovação,
+reconferir formulário, validações e quantidade efetiva, sem assumir sucesso.
 
 Para restaurar:
 
-1. Usar a conta Hostinger que administra efetivamente `zalenshop.com.br`.
-2. Ler a zona completa e o snapshot mais recente; identificar os registros
-   de e-mail/validação que devem ser preservados.
-3. Restaurar os registros dos hosts necessários com os destinos recomendados
-   pela Vercel. Validar aliases e certificados para cada loja. A Rochedo vinha
-   sendo atendida pelo wildcard do projeto: não assumir que criar um CNAME
-   wildcard externo resolve sozinho a emissão/renovação de TLS da Vercel.
-4. Não resetar a zona ou trocar nameservers indiscriminadamente. Preparar
-   a mudança concreta e obter autorização para a correção do DNS.
-5. Verificar DNS externo, HTTPS, login central e abertura das duas lojas.
-   Só depois investigar eventual falha adicional na aplicação.
-
-Se o endereço relatado pelo usuário for `www.brasildroneseparts.com.br`, pedir
-o caminho e o sintoma exatos, porque a home respondeu nesta sessão.
+1. Aguardar o sim do usuário à publicação dos três registros acima.
+2. Revalidar os campos e a contagem do botão; publicar somente o aprovado.
+3. Conferir a tabela salva e resolver DNS externamente. Depois verificar
+   HTTPS do login e dos painéis/lojas, incluindo o certificado do wildcard.
+4. Não resetar a zona, trocar nameservers ou restaurar o snapshot inteiro.
+5. Verificar eventuais falhas adicionais de login após o DNS voltar; não
+   pedir, redefinir ou registrar a senha do cliente nesta intervenção.
 
 ## Continuidade
 
