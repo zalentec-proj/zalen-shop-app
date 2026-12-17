@@ -138,9 +138,10 @@ export async function listProductsByCategory(
 export async function listRelatedProducts(
   storeId: string,
   productSlug: string,
-  limit = 3
+  limit = 3,
+  knownProductId?: string
 ): Promise<ProductSummary[]> {
-  return listRelatedProductsFromRepository(storeId, productSlug, limit);
+  return listRelatedProductsFromRepository(storeId, productSlug, limit, knownProductId);
 }
 
 export async function updateProductStatus(

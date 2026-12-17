@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
+import { invalidateStorefrontCatalog } from '@/modules/catalog/storefront-cache-tags';
 import {
   checkStoreRole,
   storeOperationalRoles,
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
   const result = await runBlingInventorySync(store.id);
 
   if (result.status === 'success') {
+    invalidateStorefrontCatalog(store.id);
     revalidatePath('/');
     revalidatePath('/admin');
     revalidatePath('/categoria/[slug]', 'page');

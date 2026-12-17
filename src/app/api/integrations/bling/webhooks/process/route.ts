@@ -1,4 +1,5 @@
 import { revalidatePath } from 'next/cache';
+import { invalidateStorefrontCatalog } from '@/modules/catalog/storefront-cache-tags';
 import { NextResponse } from 'next/server';
 import {
   checkStoreRole,
@@ -33,6 +34,9 @@ export async function POST(request: Request) {
     limit: 20,
   });
 
+  if (result.summary.productSyncs + result.summary.inventorySyncs + result.summary.productsInactivated > 0) {
+    invalidateStorefrontCatalog(store.id);
+  }
   revalidatePath('/');
   revalidatePath('/admin');
   revalidatePath('/admin/integracoes/bling');

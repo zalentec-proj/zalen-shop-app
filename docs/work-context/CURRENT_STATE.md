@@ -123,6 +123,20 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
   migration, dado, job, papel ou credencial alterados. Código local sem mudança;
   somente relatório/handoff versionados. Valores de consumo abaixo são históricos.
 
+## Cache da vitrine e cron do WhatsApp (11/12/2026)
+
+- A branch `codex/storefront-cache-whatsapp-cron` contém a implementação validada a partir de `37f4aea`. Esta rodada usou um sandbox com dados fictícios.
+- A home e o detalhe público reaproveitam dados por loja. Metadata e página compartilham a leitura do produto na mesma renderização. Admin e Bling expiram a tag da loja após mudanças de catálogo. Leituras do checkout continuam passando pelo serviço de preço e estoque.
+- A migration `20261211202000_gate_whatsapp_delivery_cron.sql` preserva o job e o intervalo de cinco minutos. O POST só é necessário para entregas devidas ou travas antigas em processamento.
+- TypeScript, 485 testes com cobertura, build do Next.js e scanner de segredos passaram. Em PostgreSQL isolado, fila vazia gerou zero despachos, fila elegível gerou um despacho e trava vencida acordou o worker.
+- O servidor compilado isolou dois domínios com o mesmo slug e manteve a URL canônica de cada loja. No Chromium, produto, carrinho e checkout de convidado funcionaram em viewport móvel. Nenhum pagamento real foi feito.
+- Na amostra simulada, as consultas saíram de 12 para 6 na home e de 11 para 6 no produto entre cache frio e quente. O ganho de CPU faturada precisa ser medido em produção após a liberação.
+- O lockfile ganhou as duas entradas opcionais exigidas pelo npm no Linux. O `npm ci` concluiu com o ajuste.
+- A etapa de produção é promover a revisão e aplicar a migration em `zalen.shop`. Após a liberação, comparar sete dias de CPU por mil requisições e POSTs do cron, com acompanhamento de retries e atraso de entrega.
+
+Nota de continuidade: a publicação de f137321 foi confirmada em 17/12; o
+registro acima descreve o estado validado naquela sessão de 11/12.
+
 ## Snapshot de 09/11/2026 (histórico)
 
 - Atualizado em: 2026-11-09.

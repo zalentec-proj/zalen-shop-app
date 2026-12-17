@@ -4,14 +4,7 @@ import App from '@/App';
 import { getPublishedPresentation } from '@/modules/storefront/presentation.repository';
 import { NeutralStorefront } from '@/components/storefront/NeutralStorefront';
 import { getServerEnv } from '@/lib/env/server';
-import {
-  listCategories,
-  listStorefrontProducts,
-} from '@/modules/catalog/product.service';
-import {
-  toStorefrontCategories,
-  toStorefrontProducts,
-} from '@/modules/catalog/storefront-product.adapter';
+import { getCachedStorefrontListing } from '@/modules/catalog/storefront-cache';
 import { getStorefrontNavigation } from '@/modules/catalog/storefront-navigation';
 import { MarketingDataLayer } from '@/modules/marketing/MarketingDataLayer';
 import { MarketingScripts } from '@/modules/marketing/MarketingScripts';
@@ -87,13 +80,10 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
     notFound();
   }
 
-  const [catalogProducts, catalogCategories] = await Promise.all([
-    listStorefrontProducts(store.id),
-    listCategories(store.id),
+  const [{ products, categories, marketingItems }, presentation] = await Promise.all([
+    getCachedStorefrontListing(store.id),
+    getPublishedPresentation(store),
   ]);
-  const presentation = await getPublishedPresentation(store);
-  const products = toStorefrontProducts(catalogProducts);
-  const categories = toStorefrontCategories(catalogCategories, catalogProducts);
   const [origin, marketingConfig, navigation, pjDiscountPolicy] = await Promise.all([
     getCurrentOrigin(),
     getMarketingRuntimeConfig(store),
@@ -113,18 +103,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
           event_id: `view_item_list:${store.id}:home`,
           ecommerce: {
             currency: 'BRL',
-            items: catalogProducts.slice(0, 24).map((product) => {
-              const variant = product.variants[0];
-
-              return {
-                item_id: variant?.sku ?? variant?.id ?? product.id,
-                item_name: product.name,
-                item_brand: product.brand,
-                item_category: product.categories[0]?.name,
-                price: variant?.promotionalPrice ?? variant?.price,
-                quantity: 1,
-              };
-            }),
+            items: marketingItems,
           },
         }}
       />

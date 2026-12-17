@@ -988,7 +988,8 @@ async function fetchSupabaseProductsByCategorySlug(
 async function fetchSupabaseRelatedProducts(
   storeId: string,
   productSlug: string,
-  limit: number
+  limit: number,
+  knownProductId?: string
 ): Promise<ProductSummary[] | undefined> {
   const clients = await getCatalogReadClients();
 
@@ -1002,28 +1003,30 @@ async function fetchSupabaseRelatedProducts(
   let lastError: RepositoryError | null = null;
 
   for (const supabase of clients) {
-    const { data: productRow, error: productError } = await supabase
-      .from('products')
-      .select('*')
-      .eq('store_id', storeId)
-      .eq('status', 'active')
-      .eq('slug', productSlug)
-      .maybeSingle();
+    let productId = knownProductId;
+    if (!productId) {
+      const { data: productRow, error: productError } = await supabase
+        .from('products')
+        .select('id')
+        .eq('store_id', storeId)
+        .eq('status', 'active')
+        .eq('slug', productSlug)
+        .maybeSingle();
 
-    if (productError) {
-      lastError = productError;
-      continue;
-    }
+      if (productError) {
+        lastError = productError;
+        continue;
+      }
 
-    if (!productRow) {
-      return [];
+      if (!productRow) return [];
+      productId = productRow.id as string;
     }
 
     const { data: productCategoryRows, error: productCategoriesError } =
       await supabase
         .from('product_categories')
         .select('product_id, category_id')
-        .eq('product_id', (productRow as ProductRow).id);
+        .eq('product_id', productId);
 
     if (productCategoriesError || !productCategoryRows) {
       lastError = productCategoriesError;
@@ -1057,7 +1060,7 @@ async function fetchSupabaseRelatedProducts(
       new Set(
         (relatedProductCategoryRows as ProductCategoryRow[])
           .map((row) => row.product_id)
-          .filter((productId) => productId !== (productRow as ProductRow).id)
+          .filter((relatedId) => relatedId !== productId)
       )
     );
     const relatedProducts = await fetchSupabaseProductsByIds(
@@ -1349,13 +1352,21 @@ export async function listPlatformPreviewProducts(storeId: string): Promise<Prod
 export async function listStorefrontProductsFromRepository(
   storeId: string
 ): Promise<Product[]> {
+  return (await listStorefrontProductsWithSourceFromRepository(storeId)).data;
+}
+
+export async function listStorefrontProductsWithSourceFromRepository(
+  storeId: string
+): Promise<CatalogRepositoryResult<Product[]>> {
   const supabaseProducts = await fetchSupabaseProducts(storeId);
 
   if (supabaseProducts) {
-    return supabaseProducts;
+    return { data: supabaseProducts, source: 'supabase' };
   }
 
-  return !canUseMockCatalog(storeId) ? [] : mockProducts;
+  return canUseMockCatalog(storeId)
+    ? { data: mockProducts, source: 'mock' }
+    : { data: [], source: 'unavailable' };
 }
 
 export async function listProductsByIdsFromRepository(
@@ -1497,15 +1508,22 @@ export async function getProductBySlugFromRepository(
   storeId: string,
   slug: string
 ): Promise<Product | null> {
+  return (await getProductBySlugWithSourceFromRepository(storeId, slug)).data;
+}
+
+export async function getProductBySlugWithSourceFromRepository(
+  storeId: string,
+  slug: string
+): Promise<CatalogRepositoryResult<Product | null>> {
   const supabaseProduct = await fetchSupabaseProductBySlug(storeId, slug);
 
   if (supabaseProduct !== undefined) {
-    return supabaseProduct;
+    return { data: supabaseProduct, source: 'supabase' };
   }
 
-  return !canUseMockCatalog(storeId)
-    ? null
-    : getMockProductBySlug(slug) ?? null;
+  return canUseMockCatalog(storeId)
+    ? { data: getMockProductBySlug(slug) ?? null, source: 'mock' }
+    : { data: null, source: 'unavailable' };
 }
 
 export async function getProductByIdFromRepository(
@@ -1583,12 +1601,14 @@ export async function listProductsByCategoryFromRepository(
 export async function listRelatedProductsFromRepository(
   storeId: string,
   productSlug: string,
-  limit = 3
+  limit = 3,
+  knownProductId?: string
 ) {
   const supabaseProducts = await fetchSupabaseRelatedProducts(
     storeId,
     productSlug,
-    limit
+    limit,
+    knownProductId
   );
 
   if (supabaseProducts !== undefined) {
