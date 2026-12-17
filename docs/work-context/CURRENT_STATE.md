@@ -4,7 +4,36 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
-## Snapshot
+## Indisponibilidade atual — DNS (17/12/2026)
+
+- Objetivo: verificar o site fora do ar. Confirmado NXDOMAIN público para
+  `app.zalenshop.com.br`, `brasil-drones.zalenshop.com.br` e
+  `editora-rochedo.zalenshop.com.br`; falha ocorre antes da aplicação.
+- Zona usa `aurora.dns-parking.com` / `nebula.dns-parking.com`. Vercel sinaliza
+  DNS incorreto, sem A/CNAME nesses hosts; `app` segue vinculado/verificado.
+  Não há evidência de autoria ou momento da alteração dos registros.
+- `https://brasildroneseparts.com.br` redireciona ao `www`, que retornou HTTP
+  200 e HTML da vitrine com produtos. Não testados checkout/pagamentos/login.
+- Supabase `zalen.shop` / `xtwobxfepsdfjrtducqb` está `ACTIVE_HEALTHY` e o
+  health sem API key respondeu 401, não o 402 generalizado de novembro.
+  Não tratar o antigo excesso de egress como causa confirmada de hoje.
+- Bloqueio para correção: connector Hostinger não acessa esta zona; recebeu
+  HTTP 403 `DNS:4002` (domínio não pertence à conta conectada). Precisa da
+  conta Hostinger que controla efetivamente o domínio. Nada alterado em cloud.
+- Próximo passo: confirmar a URL/sintoma com o usuário; acessar a zona correta,
+  ler registros/snapshot e preparar restauração dos hosts com valores atuais
+  da Vercel. Preservar e-mail/validações e validar aliases/TLS, especialmente
+  a Rochedo atendida via wildcard. Obter autorização para a mudança concreta.
+- Relatório: `docs/work-context/SITE_AVAILABILITY_2026-12-17.md`.
+- Remoto conferido: `origin/refactor/migrate-to-next` avançou para `f137321`
+  (cache/cron de 11/12); handoff dessa revisão ainda descreve promoção e
+  migration pendentes. Não publicar nem reaplicar por inferência. Esta branch
+  de diagnóstico permanece `codex/platform-store-customization`.
+- Somente documentação nesta sessão; sem fix, DNS, deploy ou migration.
+  Validação: DNS público + inspeção Vercel + HTTPS da Brasil Drones + estado
+  Supabase. Os valores/alertas de consumo abaixo são históricos de novembro.
+
+## Snapshot de 09/11/2026 (histórico)
 
 - Atualizado em: 2026-11-09.
 - Frente atual concluída: diagnóstico somente leitura de egress e logs do
