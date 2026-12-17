@@ -68,6 +68,47 @@ Fontes locais: `docs/integrations/superfrete-research.md`,
 
 ## Identidade, método e limites
 
+### Por que o frete fixo apareceu e ficou selecionado
+
+Conferência adicional do mesmo pedido:
+
+- SuperFrete e Entrega Brasil Drones constam como métodos ativos; retirada e
+  entrega manual estão desabilitadas. Método fixo tem preço 49.9.
+- A cotação selecionada foi criada às **08:52:11 BRT**. O grupo salvo da mesma
+  chave de cálculo e instante contém **somente `fixed-standard` por 49.9**,
+  sem serviço SuperFrete. Não registrar chave de cache, CEP ou dados do comprador.
+- `calculateShippingRates` em `src/modules/shipping/shipment.service.ts:245`
+  prefere as opções SuperFrete quando existem. Se a consulta retorna vazio
+  ou falha por motivos não classificados como dimensões inválidas, e existe
+  opção nativa ativa, devolve a opção fixa como alternativa. O erro é capturado
+  sem registrar o motivo no snapshot nem emitir observabilidade nesse caminho.
+- `src/app/carrinho/CartClient.tsx:1251` preserva uma seleção ainda válida;
+  caso contrário, pré-seleciona a primeira opção com ID de cotação. Como o
+  grupo salvo só continha o fixo, ele é elegível para seleção automática.
+  O banco não guarda clique versus seleção automática: não atribuir ao
+  comprador uma escolha manual comprovada.
+- O valor da alternativa é o preço fixo configurado, não o menor preço de uma
+  lista SuperFrete e não um preço calculado de transportadora.
+
+O caminho de contingência explica a presença exclusiva do fixo, mas a
+**causa histórica da ausência de opções SuperFrete não foi preservada**.
+Os campos `fallbackReason`/`errorCode` dessa cotação são nulos e a consulta
+de logs Vercel por `superfrete` na janela 08:50–08:55 não trouxe grupos.
+Não afirmar timeout, token inválido ou falta de cobertura como fato.
+
+Foi identificado ainda que `isManualShippingFallbackEnabled` lê
+`ENABLE_MANUAL_SHIPPING_FALLBACK`, mas não é chamada pelo fluxo de cotação.
+Logo essa variável, por si só, não controla a contingência efetiva. O valor
+de produção da variável não foi confirmado como booleano legível.
+
+Prevenção adicional: definir política explícita para permitir alternativa
+fixa, respeitá-la no servidor, registrar código seguro do motivo da
+contingência e exigir confirmação clara quando houver substituição. Não
+alterar configuração ou bloquear checkout em produção sem decidir a política.
+Os **13 testes existentes** de `shipment.service.test.ts` passaram; incluem
+preferência pela SuperFrete e contingência nativa, mas não validam controle
+efetivo dessa flag nem uma confirmação explícita do comprador.
+
 O usuário solicitou auditoria detalhada pela integração e informou não ter
 acesso à conta bancária do lojista. Foram usados o Supabase e as credenciais
 OAuth já conectadas à Brasil Drones, sem solicitar acesso bancário.

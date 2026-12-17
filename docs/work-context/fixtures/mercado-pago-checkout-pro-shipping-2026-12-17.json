@@ -6,7 +6,8 @@
     "method_kind": "fixed", "quote_kind": "fixed", "service_code": "fixed-standard",
     "service_name": "Entrega Brasil Drones", "provider_key": null,
     "configured_price": 49.9, "quoted_price": 49.9,
-    "shipment_records": 0, "label_records": 0
+    "shipment_records": 0, "label_records": 0,
+    "same_calculation_rate_count": 1, "fallback_reason": null, "error_code": null
   },
   "payment": {
     "status": "approved",

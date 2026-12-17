@@ -27,6 +27,16 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
   envio/etiqueta para esse pedido. O valor foi cobrado via Mercado Pago, sem
   compra automática de postagem. Integração SuperFrete da Zalen é quote-only;
   não foi consultada eventual compra operacional fora da plataforma.
+- Seleção do frete: cotação de 08:52:11 BRT guarda só o fixo. SuperFrete e
+  fixo ativos; pickup/manual desabilitados. Backend usa fixo se SuperFrete
+  falha/retorna vazio, e frontend pré-seleciona a primeira cotação válida.
+  Não há prova de clique manual do comprador; a contingência explica o fluxo.
+  Motivo específico da ausência de serviços SuperFrete não foi persistido;
+  snapshot sem fallbackReason/errorCode, logs da janela sem grupos. Não
+  inventar timeout/token/cobertura. Helper da flag de fallback existe mas não
+  é usado pelo fluxo. Política explícita, observabilidade e confirmação da
+  substituição entram nas correções propostas, ainda não implementadas.
+  13 testes existentes de shipping service passaram nesta conferência.
 - **Webhook chegou às 08:55:19 BRT**, gravado como erro de valor; retorno
   também processou às 08:55:26. Notificação/retornos da preferência apontam
   `www.brasildroneseparts.com.br`, já funcional. Não culpar o DNS por este caso.
