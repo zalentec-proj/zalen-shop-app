@@ -4,7 +4,7 @@ Este arquivo é o handoff versionado do projeto. Ele deve permitir que o trabalh
 continue em outra máquina sem depender da memória de uma conversa. Não registrar
 tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 
-## Edição local dos produtos importados da Brasil Drones (17/12/2026)
+## Edição local publicada para os produtos importados da Brasil Drones (18/12/2026)
 
 - Objetivo autorizado: editar o catálogo existente da Brasil Drones pelo
   admin enquanto o Bling estiver pausado. A pausa de 17:05 BRT permanece
@@ -31,9 +31,20 @@ tokens, senhas, chaves, payloads sensíveis ou qualquer outro segredo aqui.
 - Next.js 16.4.5, Sentry 10.76.0 e Zod 4.6.6 corrigem alertas críticos e altos
   encontrados na auditoria do baseline. `npm audit --omit=dev --audit-level=high`
   passou. Permanecem seis alertas moderados nas dependências existentes.
-- Próximo passo: aplicar somente a migration de catálogo em
-  `xtwobxfepsdfjrtducqb`, promover na Vercel a build conferida e validar
-  as rotas de produção sem alterar dados comerciais.
+- **Liberado em produção em 18/12/2026**, após confirmação no conector
+  Supabase. Migration registrada como `20261218145632` no projeto
+  `xtwobxfepsdfjrtducqb`. A função está como SECURITY INVOKER, executável
+  por service_role e vedada a anon/authenticated. A chamada de conferência
+  sem mudanças, com um vínculo existente de loja, retornou sucesso. Catálogo
+  segue com 685 importados (532 publicados), todos com uma variante.
+- Base pública `ab57f4e` servida pela implantação `dpl_3YZe5AFhXzRRtqnRMMroQmGPHsD6`.
+  Vitrine, produto existente, login central e Rochedo retornaram 200. O admin
+  sem sessão redirecionou ao login (307). A sessão e as gravações pela UI foram
+  testadas no ambiente local com dados fictícios, sem editar item comercial.
+- Próximo passo operacional: o lojista pode abrir o produto e salvar as
+  alterações. Antes de reconectar o Bling, revisar as edições locais e os
+  eventos pendentes. Se uma futura liberação de frete e pagamento for retomada,
+  integrar primeiro esta revisão em sua branch para preservar o editor.
 
 ## Cache da vitrine e cron do WhatsApp (11/12/2026)
 
